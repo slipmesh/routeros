@@ -332,6 +332,7 @@ mod tests {
     use crate::test_support::wg_key;
     use sliplib_config::awg::{InterfaceEntry, PeerEntry};
     use sliplib_config::router::{BgpPeerEntry, NodeIdentity};
+    use sliplib_config::v2::network::InterfacePrefix;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     fn connected(list: &[(&str, &str)]) -> Vec<(String, Ipv4Net)> {
@@ -369,6 +370,13 @@ mod tests {
         }
     }
 
+    fn awg_config(interfaces: Vec<InterfaceEntry>) -> AwgConfig {
+        AwgConfig {
+            interface_prefix: InterfacePrefix::REFERENCE.to_owned().try_into().unwrap(),
+            interfaces,
+        }
+    }
+
     fn peer(key_label: &str, endpoint: Option<&str>) -> PeerEntry {
         PeerEntry {
             public_key: wg_key(key_label),
@@ -384,9 +392,7 @@ mod tests {
     /// consults is never used. The loopback is excluded on purpose - it has no neighbour.
     #[test]
     fn bfd_configures_and_requests_only_the_mesh_interfaces_and_only_when_asked() {
-        let awg = AwgConfig {
-            interfaces: vec![iface("mesh-2", 51820)],
-        };
+        let awg = awg_config(vec![iface("mesh-2", 51820)]);
         let mut router = router_config();
         router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
 
@@ -417,9 +423,7 @@ mod tests {
 
     #[test]
     fn an_interface_gets_one_ospf_template_however_many_patterns_take_it_and_none_if_none_does() {
-        let awg = AwgConfig {
-            interfaces: vec![iface("mesh-2", 51820), iface("wg-3", 51821)],
-        };
+        let awg = awg_config(vec![iface("mesh-2", 51820), iface("wg-3", 51821)]);
         let mut router = router_config();
         router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*", "mesh-2"]"#).unwrap();
         let state = desired_state(&awg, &router, &[]).unwrap();
@@ -433,7 +437,7 @@ mod tests {
 
     #[test]
     fn always_includes_the_loopback_addresses_and_singletons() {
-        let state = desired_state(&AwgConfig::default(), &router_config(), &[]).unwrap();
+        let state = desired_state(&awg_config(vec![]), &router_config(), &[]).unwrap();
         assert_eq!(state.ip_addresses.len(), 1);
         assert_eq!(state.ip_addresses[0].address, "198.51.100.1/32");
         assert_eq!(state.ip_addresses[0].interface, ROUTER_LOOPBACK);
@@ -457,9 +461,7 @@ mod tests {
     fn a_wireguard_interface_takes_the_mtu_its_awg_interface_has() {
         let mut with_mtu = iface("mesh-2", 51820);
         with_mtu.mtu = Some(1440);
-        let awg = AwgConfig {
-            interfaces: vec![with_mtu, iface("mesh-3", 51821)],
-        };
+        let awg = awg_config(vec![with_mtu, iface("mesh-3", 51821)]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
         let mtus: Vec<_> = state.wireguard_interfaces.iter().map(|i| i.mtu).collect();
         assert_eq!(mtus, [Some(1440), None]);
@@ -470,9 +472,7 @@ mod tests {
         let mut i = iface("mesh-2", 51820);
         i.peers
             .push(peer("east-pub", Some("east.example.com:51820")));
-        let awg = AwgConfig {
-            interfaces: vec![i],
-        };
+        let awg = awg_config(vec![i]);
         let mut router = router_config();
         router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
         let state = desired_state(&awg, &router, &[]).unwrap();
@@ -515,9 +515,7 @@ mod tests {
         i1.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap();
         let mut i2 = iface("mesh-3", 51821);
         i2.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap(); // same literal, different interface
-        let awg = AwgConfig {
-            interfaces: vec![i1, i2],
-        };
+        let awg = awg_config(vec![i1, i2]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
         // Loopback bridge's own /128, the same link-local copied onto the loopback bridge (OSPFv3
@@ -550,9 +548,7 @@ mod tests {
     fn link_locals_replace_the_generated_one_and_the_ula_leaves_the_flag_unset() {
         let mut i = iface("mesh-2", 51820);
         i.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap();
-        let awg = AwgConfig {
-            interfaces: vec![i],
-        };
+        let awg = awg_config(vec![i]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
         assert_eq!(state.ip_v6_addresses.len(), 3);
@@ -574,9 +570,7 @@ mod tests {
         let mut i = iface("mesh-2", 51820);
         i.addresses =
             sliplib_yaml::from_str(r#"["fe80::c612:ff/64", "198.51.100.255/32"]"#).unwrap();
-        let awg = AwgConfig {
-            interfaces: vec![i],
-        };
+        let awg = awg_config(vec![i]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
         // Loopback bridge's own /32 plus the mesh interface's tunnel v4 address.
@@ -600,9 +594,7 @@ mod tests {
                 persistent_keepalive: Some(entry.into()),
                 ..peer("east-pub", Some("192.0.2.2:51820"))
             });
-            let awg = AwgConfig {
-                interfaces: vec![i],
-            };
+            let awg = awg_config(vec![i]);
             let state = desired_state(&awg, &router_config(), &[]).unwrap();
             assert_eq!(state.wireguard_peers[0].persistent_keepalive, desired);
         }
@@ -615,9 +607,7 @@ mod tests {
             allowed_ips: sliplib_yaml::from_str(r#"["198.51.100.0/24", "2001:db8::/32"]"#).unwrap(),
             ..peer("west-pub", None)
         });
-        let awg = AwgConfig {
-            interfaces: vec![i],
-        };
+        let awg = awg_config(vec![i]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
         assert_eq!(state.wireguard_peers.len(), 1);
@@ -634,9 +624,7 @@ mod tests {
     fn malformed_endpoint_is_an_error() {
         let mut i = iface("mesh-2", 51820);
         i.peers.push(peer("east-pub", Some("no-port-here")));
-        let awg = AwgConfig {
-            interfaces: vec![i],
-        };
+        let awg = awg_config(vec![i]);
         assert!(desired_state(&awg, &router_config(), &[]).is_err());
     }
 
@@ -646,7 +634,7 @@ mod tests {
         router.direct_interfaces = sliplib_yaml::from_str(r#"["ether*"]"#).unwrap();
         let physically_connected =
             connected(&[("ether1", "203.0.113.0/27"), ("wan0", "192.0.2.0/24")]);
-        let state = desired_state(&AwgConfig::default(), &router, &physically_connected).unwrap();
+        let state = desired_state(&awg_config(vec![]), &router, &physically_connected).unwrap();
         assert!(
             state
                 .bgp_networks
@@ -670,7 +658,7 @@ mod tests {
             ("cni1", "203.0.113.64/27"),
             ("cni2", "203.0.113.96/27"),
         ]);
-        let state = desired_state(&AwgConfig::default(), &router, &physically_connected).unwrap();
+        let state = desired_state(&awg_config(vec![]), &router, &physically_connected).unwrap();
         let announced_prefixes: Vec<&str> = state
             .bgp_networks
             .iter()
@@ -687,7 +675,7 @@ mod tests {
             net: sliplib_yaml::from_str(r#""203.0.113.192/26""#).unwrap(),
             label: None,
         });
-        let state = desired_state(&AwgConfig::default(), &router, &[]).unwrap();
+        let state = desired_state(&awg_config(vec![]), &router, &[]).unwrap();
         assert!(
             state
                 .bgp_networks
@@ -709,7 +697,7 @@ mod tests {
                 address: "3fff::3".parse().unwrap(),
             },
         ];
-        let state = desired_state(&AwgConfig::default(), &router, &[]).unwrap();
+        let state = desired_state(&awg_config(vec![]), &router, &[]).unwrap();
         assert_eq!(state.bgp_connections.len(), 2);
         let east = state
             .bgp_connections

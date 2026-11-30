@@ -25,9 +25,9 @@ pub const BGP_NETWORKS_LIST: &str = "bgp-networks";
 const OSPF_PEER_COST: u16 = 10;
 const OSPF_HELLO_INTERVAL: &str = "10s";
 const OSPF_DEAD_INTERVAL: &str = "40s";
-/// RouterOS 7.20+'s explicit AFI selector for a BGP connection - without it, a session negotiates
+/// RouterOS 7.20+'s explicit AFI selector for a BGP connection - without `ip`, a session negotiates
 /// `afi=ipv6` only and a peer expecting an RFC 8950 IPv4-over-IPv6 session drops it.
-const BGP_AFI_IPV4: &str = "ip";
+const BGP_AFI: &str = "ip,ipv6";
 
 /// A link to a `routeros` node is `wireguard`, whose keepalive is one number. `0` is desired as
 /// none: the device reads the two back alike.
@@ -283,7 +283,7 @@ pub fn desired_state(
             local_role: "ibgp".to_string(),
             remote_address,
             multihop: true,
-            afi: BGP_AFI_IPV4.to_string(),
+            afi: BGP_AFI.to_string(),
             output_network: BGP_NETWORKS_LIST.to_string(),
             disabled: false,
         });
@@ -707,6 +707,6 @@ mod tests {
         assert_eq!(east.remote_address, "3fff::2".parse::<Ipv6Addr>().unwrap());
         assert_eq!(east.local_address, "3fff::1".parse::<Ipv6Addr>().unwrap());
         assert!(east.multihop);
-        assert_eq!(east.afi, "ip");
+        assert_eq!(east.afi, "ip,ipv6");
     }
 }

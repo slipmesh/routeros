@@ -977,7 +977,9 @@ mod bgp_connections_tests {
         let remote = desired("bgp-east", "3fff::3".parse().unwrap());
         let mut multihop = desired("bgp-east", "3fff::2".parse().unwrap());
         multihop.multihop = false;
-        for des in [remote, multihop] {
+        let mut afi = desired("bgp-east", "3fff::2".parse().unwrap());
+        afi.afi = "ip,ipv6".to_string();
+        for des in [remote, multihop, afi] {
             let plan = bgp_connections(&cur, std::slice::from_ref(&des));
             assert_eq!(plan.update, vec![("*1".to_string(), des)]);
         }

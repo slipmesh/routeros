@@ -2,7 +2,7 @@
 //! so a shared table's rows reach it only through `mikrotik::Keyed::is_ours`.
 
 use sliplib_secrets::wireguard::PrivateKey;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::hash::Hash;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -517,14 +517,6 @@ impl HasId for CurrentBgpConnection {
     }
 }
 
-/// The device may list a connection's address families in another order than they were set.
-fn same_families(a: &str, b: &str) -> bool {
-    fn families(afi: &str) -> BTreeSet<&str> {
-        afi.split(',').collect()
-    }
-    families(a) == families(b)
-}
-
 pub fn bgp_connections(
     current: &[CurrentBgpConnection],
     desired: &[DesiredBgpConnection],
@@ -540,7 +532,7 @@ pub fn bgp_connections(
                 && c.local_role == d.local_role
                 && c.remote_address == d.remote_address
                 && c.multihop == d.multihop
-                && same_families(&c.afi, &d.afi)
+                && c.afi == d.afi
                 && c.output_network == d.output_network
                 && c.disabled == d.disabled
         },
@@ -989,19 +981,6 @@ mod bgp_connections_tests {
             let plan = bgp_connections(&cur, std::slice::from_ref(&des));
             assert_eq!(plan.update, vec![("*1".to_string(), des)]);
         }
-    }
-
-    #[test]
-    fn afi_compares_as_a_set_of_families() {
-        let mut des = desired("bgp-east", "3fff::2".parse().unwrap());
-        des.afi = "ip,ipv6".to_string();
-        let mut cur = current("*1", "bgp-east", "3fff::2".parse().unwrap());
-        cur.afi = "ipv6,ip".to_string();
-        assert!(bgp_connections(std::slice::from_ref(&cur), std::slice::from_ref(&des)).is_empty());
-
-        cur.afi = "ip".to_string();
-        let plan = bgp_connections(&[cur], std::slice::from_ref(&des));
-        assert_eq!(plan.update, vec![("*1".to_string(), des)]);
     }
 }
 

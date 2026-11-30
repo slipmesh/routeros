@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.0-beta.0+sm.4] - 2026-11-30
+
+### Breaking changes 💥
+
+- Configure the routeros nodes of a file of format version 2 (#80)
+- Build on sliplib v0.21.0 and name a peer as its entry names it (#81)
+- Build on sliplib v0.23.0 and call its items in place of the copies (#84)
+- Read the files of slipmesh.yaml with --in (#90)
+
+### Build system 🛠️
+
+- Update sliplib to v0.26.0 (#91)
+- Take sliplib v0.27.0, which writes a dialed peer's keepalive explicitly (#93)
+- Update sliplib to v0.28.1 (main) (#71)
+- Update non-major (main) (#82)
+- Update sliplib to v0.29.0 (main) (#94)
+- Update sliplib to v0.30.0 (#97)
+
+### Changed 🔧
+
+- Colour the diff with anstream (#88)
+- Apply every table through one generic step (#89)
+
+### Documentation 📚
+
+- Shorten the README (#96)
+
+### Fixed 🐛
+
+- Update curve25519-dalek to 5.1.0 (#95)
+
+### Tests ✅
+
+- Delete the duplicate tests and merge the rest into tables (#86)
+- Take AS numbers from the documentation range (#92)
+
 ## [1.15.0-beta.0+sm.3] - 2026-11-21
 
 ### Added ✨

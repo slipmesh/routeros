@@ -25,9 +25,8 @@ Requires:
 
 - The files in format version 2, with `mesh.interface_prefix` and the `wireguard.private_key` of
   the node and of each of its peers; run `slipmesh mint` once to write them. Anything missing is a
-  fatal error before the device is touched. A file of version 1 is converted as sliplib's
-  [`docs/slipmesh-yaml-v1-to-v2.md`](https://github.com/slipmesh/sliplib/blob/main/docs/slipmesh-yaml-v1-to-v2.md)
-  says. A `template`, `patch` or `vars` document aimed at `routeros` is refused.
+  fatal error before the device is touched. A `template`, `patch` or `vars` document aimed at
+  `routeros` is refused.
 - The device's API credentials in the environment, never as flags:
 
   | variable | |

@@ -9,7 +9,7 @@ use crate::diff::{
     DesiredWireguardPeer,
 };
 use crate::sanitize::validate_endpoint;
-use sliplib_config::awg::{AwgConfig, InterfaceEntry, PeerEntry};
+use sliplib_config::awg::{AwgConfig, PeerEntry};
 use sliplib_config::router::{ROUTER_LOOPBACK, RouterConfig};
 use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
 use std::collections::BTreeSet;
@@ -31,8 +31,10 @@ const BGP_AFI: &str = "ip,ipv6";
 
 /// A link to a `routeros` node is `wireguard`, whose keepalive is one number. `0` is desired as
 /// none: the device reads the two back alike.
-fn keepalive_seconds(interface: &InterfaceEntry, peer: &PeerEntry) -> Option<u16> {
-    Some(interface.keepalive_of(peer).lo()).filter(|&seconds| seconds != 0)
+fn keepalive_seconds(peer: &PeerEntry) -> Option<u16> {
+    peer.persistent_keepalive
+        .map(|keepalive| keepalive.lo())
+        .filter(|&seconds| seconds != 0)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,7 +130,7 @@ pub fn desired_state(
             let (endpoint_address, endpoint_port, persistent_keepalive) = match &peer.endpoint {
                 Some(endpoint) => {
                     let (host, port) = parse_endpoint(endpoint)?;
-                    let keepalive = keepalive_seconds(iface, peer);
+                    let keepalive = keepalive_seconds(peer);
                     (Some(host), Some(port), keepalive)
                 }
                 // NAT'd peer with no reachable endpoint: no Endpoint/PersistentKeepalive, wait for
@@ -353,7 +355,6 @@ mod tests {
             direct_interfaces: vec![],
             learn: vec![],
             announce: vec![],
-            bypass: None,
             bfd: None,
         }
     }
@@ -398,7 +399,8 @@ mod tests {
 
         router.bfd = Some(sliplib_config::router::BfdSettings {
             min_rx_ms: 500,
-            ..Default::default()
+            min_tx_ms: 300,
+            multiplier: 5,
         });
         let on = desired_state(&awg, &router, &[]).unwrap();
         assert_eq!(on.bfd_configurations.len(), 1);
@@ -491,7 +493,6 @@ mod tests {
         assert_eq!(p.name, "east-pub");
         assert_eq!(p.endpoint_address, Some("east.example.com".to_string()));
         assert_eq!(p.endpoint_port, Some(51820));
-        assert_eq!(p.persistent_keepalive, Some(25));
         assert_eq!(p.allowed_address, "0.0.0.0/0,::/0");
 
         assert!(
@@ -587,11 +588,11 @@ mod tests {
     }
 
     #[test]
-    fn a_dialed_peer_takes_the_keepalive_its_entry_sets_and_none_for_zero() {
-        for (entry, desired) in [(10, Some(10)), (0, None)] {
+    fn a_dialed_peer_takes_the_keepalive_its_entry_sets_and_none_for_zero_or_unset() {
+        for (entry, desired) in [(Some(10), Some(10)), (Some(0), None), (None, None)] {
             let mut i = iface("mesh-2", 51820);
             i.peers.push(PeerEntry {
-                persistent_keepalive: Some(entry.into()),
+                persistent_keepalive: entry.map(Into::into),
                 ..peer("east-pub", Some("192.0.2.2:51820"))
             });
             let awg = awg_config(vec![i]);
@@ -673,7 +674,6 @@ mod tests {
         let mut router = router_config();
         router.announce.push(sliplib_config::router::AnnounceEntry {
             net: sliplib_yaml::from_str(r#""203.0.113.192/26""#).unwrap(),
-            label: None,
         });
         let state = desired_state(&awg_config(vec![]), &router, &[]).unwrap();
         assert!(

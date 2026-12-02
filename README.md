@@ -46,8 +46,9 @@ membership, OSPFv3, BFD, the `bgp-networks` firewall address-list and the iBGP c
 order `converge.rs`'s module doc comment lists. Each table is read live from the device and diffed
 against the desired state before anything is written.
 
-A peer the device dials gets the `persistent_keepalive` of its entry in the node's `awg` config, 25
-seconds on a link that sets none; `0` sends none. A peer the device only waits for gets none.
+A peer the device dials gets the `persistent_keepalive` of its entry in the node's `awg` config,
+which the generator writes as 25 seconds for a link that sets none; `0`, or an entry without one,
+sends none. A peer the device only waits for gets none.
 
 The interfaces of the node's links are named by `mesh.interface_prefix` and the peer's node name.
 The tool owns the interfaces in `interface wireguard` and the rows other tables hold on them, so a

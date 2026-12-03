@@ -22,9 +22,6 @@ pub const OSPF_INSTANCE: &str = "default";
 pub const OSPF_AREA: &str = "backbone";
 pub const BGP_INSTANCE: &str = "default";
 pub const BGP_NETWORKS_LIST: &str = "bgp-networks";
-const OSPF_PEER_COST: u16 = 10;
-const OSPF_HELLO_INTERVAL: &str = "10s";
-const OSPF_DEAD_INTERVAL: &str = "40s";
 /// RouterOS 7.20+'s explicit AFI selector for a BGP connection - without `ip`, a session negotiates
 /// `afi=ipv6` only and a peer expecting an RFC 8950 IPv4-over-IPv6 session drops it.
 const BGP_AFI: &str = "ip,ipv6";
@@ -214,9 +211,9 @@ pub fn desired_state(
             interfaces: (*name).to_string(),
             area: OSPF_AREA.to_string(),
             type_: Some("ptp".to_string()),
-            cost: Some(OSPF_PEER_COST),
-            hello_interval: Some(OSPF_HELLO_INTERVAL.to_string()),
-            dead_interval: Some(OSPF_DEAD_INTERVAL.to_string()),
+            cost: Some(router.ospf.cost),
+            hello_interval: Some(format!("{}s", router.ospf.hello_s)),
+            dead_interval: Some(format!("{}s", router.ospf.dead_s)),
             passive: false,
             use_bfd: router.bfd.is_some(),
             disabled: false,
@@ -333,7 +330,7 @@ mod tests {
     use super::*;
     use crate::test_support::wg_key;
     use sliplib_config::awg::{InterfaceEntry, PeerEntry};
-    use sliplib_config::router::{BgpPeerEntry, NodeIdentity};
+    use sliplib_config::router::{BgpPeerEntry, NodeIdentity, OspfSettings};
     use sliplib_config::v2::network::InterfacePrefix;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -356,6 +353,11 @@ mod tests {
             learn: vec![],
             announce: vec![],
             bfd: None,
+            ospf: OspfSettings {
+                hello_s: 10,
+                dead_s: 40,
+                cost: 10,
+            },
         }
     }
 
@@ -467,6 +469,32 @@ mod tests {
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
         let mtus: Vec<_> = state.wireguard_interfaces.iter().map(|i| i.mtu).collect();
         assert_eq!(mtus, [Some(1440), None]);
+    }
+
+    #[test]
+    fn a_mesh_interface_takes_hello_dead_and_cost_from_the_router_config() {
+        let awg = awg_config(vec![iface("mesh-2", 51820)]);
+        let mut router = router_config();
+        router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
+        router.ospf = OspfSettings {
+            hello_s: 7,
+            dead_s: 28,
+            cost: 30,
+        };
+        let state = desired_state(&awg, &router, &[]).unwrap();
+        let mesh = state
+            .ospf_interface_templates
+            .iter()
+            .find(|t| t.interfaces == "mesh-2")
+            .unwrap();
+        assert_eq!(
+            (
+                mesh.hello_interval.as_deref(),
+                mesh.dead_interval.as_deref(),
+                mesh.cost
+            ),
+            (Some("7s"), Some("28s"), Some(30))
+        );
     }
 
     #[test]

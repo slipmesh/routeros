@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [1.14.5+sm.2] - 2026-12-03
+
+### Build system 🛠️
+
+- Update rust crate base64 to 0.23.1 (release-1.14) (#35)
+- Update talos-extensions to v1.14.5+sm.2 (release-1.14) (#36)
+- Update rust crate clap to 4.6.8 (release-1.14) (#65)
+- Update talos-extensions to v1.14.5+sm.3 (release-1.14) (#66)
+- Update rust crate clap to 4.6.9 (release-1.14) (#78)
+- Update rust crate anyhow to 1.0.105 (release-1.14) (#83)
+- Update non-major (release-1.14) (patch) (#87)
+- Update talos-extensions to v1.14.5+sm.4 (release-1.14) (#105)
+
+### CI/CD ⚙️
+
+- Release-1.14 keeps the next line's alpha.0 out of its changelog, through slipmesh/.github@v2.4 (#31)
+- Open the release PR as the organisation's ci app (release-1.14) (#69)
+- Check licenses and ship notices through the shared workflows at v4.0.2 (release-1.14) (#76)
+
+### Fixed 🐛
+
+- Update url to 2.5.9 (#85)
+
+### Miscellaneous 🧹
+
+- Add the cargo-deny policy and mark the crate as never published (release-1.14) (#68)
+
 ## [1.14.5+sm.1] - 2026-11-02
 
 ### Build system 🛠️

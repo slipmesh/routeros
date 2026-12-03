@@ -27,11 +27,11 @@ sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.32.0"
 sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", tag = "v0.32.0" }
 mikrotik-rs = { version = "0.10.0", features = ["tokio-tls"] }
 
-anstream = "1.0.0"
-anstyle = "1.0.14"
+anstream = "1.0.1"
+anstyle = "1.0.15"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs"] }
+rustls = { version = "0.23.47", default-features = false, features = ["aws-lc-rs"] }
 rustls-native-certs = "0.8.5"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 tracing = "0.1.44"

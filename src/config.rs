@@ -9,6 +9,7 @@ use crate::diff::{
     DesiredWireguardPeer,
 };
 use crate::sanitize::validate_endpoint;
+use sliplib_config::Prefix;
 use sliplib_config::awg::{AwgConfig, PeerEntry};
 use sliplib_config::router::{ROUTER_LOOPBACK, RouterConfig};
 use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
@@ -69,6 +70,25 @@ fn own_ipv6_address(address: Ipv6Net, interface: &str) -> DesiredIpv6Address {
     }
 }
 
+/// Each of `addresses` on `interface`, as a row of its family's table.
+fn push_addresses(
+    addresses: &[Prefix],
+    interface: &str,
+    ip_addresses: &mut Vec<DesiredIpAddress>,
+    ip_v6_addresses: &mut Vec<DesiredIpv6Address>,
+) {
+    for address in addresses {
+        match address.0 {
+            IpNet::V6(address) => ip_v6_addresses.push(own_ipv6_address(address, interface)),
+            IpNet::V4(address) => ip_addresses.push(DesiredIpAddress {
+                address: address.to_string(),
+                interface: interface.to_string(),
+                disabled: false,
+            }),
+        }
+    }
+}
+
 fn parse_endpoint(endpoint: &str) -> anyhow::Result<(String, u16)> {
     let (host, port) = endpoint
         .rsplit_once(':')
@@ -91,8 +111,14 @@ pub fn desired_state(
     let mut wireguard_interfaces = Vec::new();
     let mut wireguard_peers = Vec::new();
     let mut list_members = Vec::new();
-    let mut mesh_link_locals = Vec::new();
-    let mut mesh_ipv4_addresses = Vec::new();
+    let mut ip_addresses = Vec::new();
+    let mut ip_v6_addresses = Vec::new();
+    push_addresses(
+        &router.router_loopback_addresses,
+        ROUTER_LOOPBACK,
+        &mut ip_addresses,
+        &mut ip_v6_addresses,
+    );
 
     for iface in &awg.interfaces {
         wireguard_interfaces.push(DesiredWireguardInterface {
@@ -112,16 +138,12 @@ pub fn desired_state(
         // address, and duplicate address detection marks every one past the first `invalid`. With
         // `addressing.tunnel.ipv4` an IPv4 address comes with the link-local, without which
         // masquerade has no source address on a mesh interface.
-        for address in &iface.addresses {
-            match address.0 {
-                IpNet::V6(address) => mesh_link_locals.push(own_ipv6_address(address, &iface.name)),
-                IpNet::V4(address) => mesh_ipv4_addresses.push(DesiredIpAddress {
-                    address: address.to_string(),
-                    interface: iface.name.clone(),
-                    disabled: false,
-                }),
-            }
-        }
+        push_addresses(
+            &iface.addresses,
+            &iface.name,
+            &mut ip_addresses,
+            &mut ip_v6_addresses,
+        );
 
         for peer in &iface.peers {
             let (endpoint_address, endpoint_port, persistent_keepalive) = match &peer.endpoint {
@@ -152,35 +174,6 @@ pub fn desired_state(
             });
         }
     }
-
-    let mut ip_addresses = vec![DesiredIpAddress {
-        address: format!("{own_loopback}/32"),
-        interface: ROUTER_LOOPBACK.to_string(),
-        disabled: false,
-    }];
-    ip_addresses.extend(mesh_ipv4_addresses);
-    // Mesh interfaces' own link-locals (`mesh_link_locals`, built above from `iface.addresses`)
-    // join the loopback's addresses in the same table.
-    let mut ip_v6_addresses = vec![own_ipv6_address(own_ipv6_loopback.into(), ROUTER_LOOPBACK)];
-    // OSPFv3 runs entirely over link-local addresses, and RouterOS will not originate an
-    // Intra-Area-Prefix-LSA for an interface that has none - it falls back to advertising the
-    // loopback only through `redistribute=connected`, i.e. as an AS-external LSA. BIRD's kernel
-    // export on the Talos side accepts intra-area OSPF routes, so an external-only advertisement
-    // is learned and then never installed: every node holds a Full adjacency with this device and
-    // none of them can route to its loopback, leaving its iBGP sessions down in both directions.
-    // With the address present, RouterOS originates the intra-area prefix LSA and the sessions
-    // come up.
-    //
-    // Same address the mesh interfaces carry (one link-local per node by construction, see the
-    // loop above), so it is taken from there rather than recomputed - if that convention ever
-    // changes, both follow it together.
-    if let Some(link_local) = mesh_link_locals.first() {
-        ip_v6_addresses.push(DesiredIpv6Address {
-            interface: ROUTER_LOOPBACK.to_string(),
-            ..link_local.clone()
-        });
-    }
-    ip_v6_addresses.extend(mesh_link_locals);
 
     // The loopback is passive - it has no neighbour, so nothing to check the liveness of.
     let mut ospf_interface_templates = vec![DesiredOspfInterfaceTemplate {
@@ -347,6 +340,10 @@ mod tests {
                     .unwrap(),
             },
             bgp_as: 64496,
+            router_loopback_addresses: sliplib_yaml::from_str(
+                r#"["198.51.100.1/32", "3fff::1/128"]"#,
+            )
+            .unwrap(),
             bgp_peers: vec![],
             ospf_interfaces: vec![],
             direct_interfaces: vec![],
@@ -539,6 +536,30 @@ mod tests {
     }
 
     #[test]
+    fn router_lo_gets_the_addresses_the_router_config_lists() {
+        let mut mesh = iface("mesh-2", 51820);
+        mesh.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap();
+        let mut router = router_config();
+        router.router_loopback_addresses =
+            sliplib_yaml::from_str(r#"["198.51.100.1/32", "3fff::1/128", "fe80::1/64"]"#).unwrap();
+        let state = desired_state(&awg_config(vec![mesh]), &router, &[]).unwrap();
+        let v4: Vec<&str> = state
+            .ip_addresses
+            .iter()
+            .filter(|a| a.interface == ROUTER_LOOPBACK)
+            .map(|a| a.address.as_str())
+            .collect();
+        let v6: Vec<&str> = state
+            .ip_v6_addresses
+            .iter()
+            .filter(|a| a.interface == ROUTER_LOOPBACK)
+            .map(|a| a.address.as_str())
+            .collect();
+        assert_eq!(v4, ["198.51.100.1/32"]);
+        assert_eq!(v6, ["3fff::1/128", "fe80::1/64"]);
+    }
+
+    #[test]
     fn mesh_interface_addresses_are_applied_as_the_awg_config_gives_them() {
         let mut i1 = iface("mesh-2", 51820);
         i1.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap();
@@ -547,16 +568,9 @@ mod tests {
         let awg = awg_config(vec![i1, i2]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
-        // Loopback bridge's own /128, the same link-local copied onto the loopback bridge (OSPFv3
-        // needs one there to originate an Intra-Area-Prefix-LSA - see desired_state), plus one
-        // entry per mesh interface: the identical literal is applied to both.
-        assert_eq!(state.ip_v6_addresses.len(), 4);
-        assert!(
-            state
-                .ip_v6_addresses
-                .iter()
-                .any(|a| a.interface == ROUTER_LOOPBACK && a.address == "fe80::c612:ff/64")
-        );
+        // The loopback's /128, plus one entry per mesh interface: the identical literal is applied
+        // to both.
+        assert_eq!(state.ip_v6_addresses.len(), 3);
         assert!(
             state.ip_v6_addresses.iter().any(|a| a.interface == "mesh-2"
                 && a.address == "fe80::c612:ff/64"
@@ -580,7 +594,7 @@ mod tests {
         let awg = awg_config(vec![i]);
         let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
-        assert_eq!(state.ip_v6_addresses.len(), 3);
+        assert_eq!(state.ip_v6_addresses.len(), 2);
         for a in &state.ip_v6_addresses {
             let expected = a.address.starts_with("fe80:").then_some(false);
             assert_eq!(
@@ -610,9 +624,9 @@ mod tests {
                 .iter()
                 .any(|a| a.interface == "mesh-2" && a.address == "198.51.100.255/32")
         );
-        // The v6 entry still goes to ip_v6_addresses, not ip_addresses - loopback /128, the
-        // loopback bridge's copy of the link-local, and the mesh interface's own.
-        assert_eq!(state.ip_v6_addresses.len(), 3);
+        // The v6 entry still goes to ip_v6_addresses, not ip_addresses - loopback /128 and the
+        // mesh interface's link-local.
+        assert_eq!(state.ip_v6_addresses.len(), 2);
     }
 
     #[test]

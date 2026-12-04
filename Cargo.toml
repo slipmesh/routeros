@@ -27,7 +27,7 @@ mikrotik-rs = { version = "0.10.0", features = ["tokio-tls"] }
 
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-rustls = { version = "0.23.47", default-features = false, features = ["aws-lc-rs"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs"] }
 rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive"] }
 yaml_serde = "0.10.7"

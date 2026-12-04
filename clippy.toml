@@ -1,8 +1,3 @@
-# Clippy linting configuration for routeros
-# Only non-default options
-
-too-many-arguments-threshold = 8
-
-# `converge::run` applies the tables in fourteen steps in one function, and `config::desired_state`
-# builds them in one, each with branches per table.
-cognitive-complexity-threshold = 50
+# Only non-default options. Add a threshold here when a lint fires on code that is
+# correct as written, and say in a comment which code and why - an unexplained
+# threshold is indistinguishable from silencing a real finding.

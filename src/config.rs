@@ -16,9 +16,6 @@ use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
 use std::collections::BTreeSet;
 
 pub const LAN_LIST: &str = "LAN";
-/// Version-neutral name (was `"default-v2"` under OSPFv2) - the `version` field alone now
-/// distinguishes the instance; see `mikrotik::OspfInstance`'s doc comment on the
-/// in-place `2 -> 3` transition this rename anticipates.
 pub const OSPF_INSTANCE: &str = "default";
 pub const OSPF_AREA: &str = "backbone";
 pub const BGP_INSTANCE: &str = "default";
@@ -604,9 +601,6 @@ mod tests {
 
     #[test]
     fn mesh_interface_ipv4_tunnel_address_becomes_a_desired_ip_address() {
-        // `addressing.tunnel.ipv4`: a mesh interface can carry a v4 entry alongside its
-        // link-local(s) - the fix for NAT/MASQUERADE
-        // otherwise having no valid source address when service_subnet traffic egresses via one.
         let mut i = iface("mesh-2", 51820);
         i.addresses =
             sliplib_yaml::from_str(r#"["fe80::c612:ff/64", "198.51.100.255/32"]"#).unwrap();
@@ -621,8 +615,7 @@ mod tests {
                 .iter()
                 .any(|a| a.interface == "mesh-2" && a.address == "198.51.100.255/32")
         );
-        // The v6 entry still goes to ip_v6_addresses, not ip_addresses - loopback /128 and the
-        // mesh interface's link-local.
+        // The loopback's /128 and the mesh interface's link-local.
         assert_eq!(state.ip_v6_addresses.len(), 2);
     }
 

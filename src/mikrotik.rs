@@ -551,8 +551,6 @@ impl Table for OspfInstance {
         attributes
     }
 
-    /// `set` sends `version`, which RouterOS may refuse to change; the old instance is then removed
-    /// by hand (`/routing ospf instance remove [find name=default-v2]`).
     fn set_attributes(d: &Self::Desired) -> Attributes {
         let redistribute = if d.redistribute_connected {
             "connected"

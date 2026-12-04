@@ -190,9 +190,6 @@ pub fn desired_state(
     let mesh_names: Vec<&str> = awg.interfaces.iter().map(|i| i.name.as_str()).collect();
     let mut matched_mesh: Vec<&str> = Vec::new();
     for pattern in &router.ospf_interfaces {
-        if pattern.is_router_loopback() {
-            continue; // already covered by the unconditional passive loopback template above
-        }
         for name in &mesh_names {
             if pattern.matches(name) && !matched_mesh.contains(name) {
                 matched_mesh.push(name);

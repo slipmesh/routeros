@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.0-beta.0+sm.6] - 2026-12-04
+
+### Added ✨
+
+- Take the ospf timers and cost from the router config (#107)
+
+### Build system 🛠️
+
+- Update sliplib to v0.31.0 (main) (#101)
+- Update sliplib to v0.32.0 (#104)
+- Update non-major (main) (#102)
+- Take sliplib v0.35.0 (#112)
+- Update sliplib to v0.36.0 (main) (#108)
+- Update rust crate rustls to 0.23.48 (main) (#110)
+
+### Changed 🔧
+
+- Take router-lo's addresses from the router config (#109)
+
+### Documentation 📚
+
+- Drop the pointer to the version 1 conversion (#103)
+- Drop the comments that tell the ospf instance's rename (#113)
+
+### Miscellaneous 🧹
+
+- Keep clippy's default thresholds (#114)
+
 ## [1.15.0-beta.0+sm.5] - 2026-11-30
 
 ### Added ✨

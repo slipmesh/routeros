@@ -25,7 +25,7 @@ sliplib-net = { git = "https://github.com/slipmesh/sliplib", tag = "v0.36.0" }
 sliplib-runtime = { git = "https://github.com/slipmesh/sliplib", tag = "v0.36.0", default-features = false }
 sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.36.0" }
 sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", tag = "v0.36.0" }
-mikrotik-rs = { version = "0.10.0", features = ["tokio-tls"] }
+mikrotik-rs = { version = "0.10.1", features = ["tokio-tls"] }
 
 anstream = "1.0.1"
 anstyle = "1.0.15"

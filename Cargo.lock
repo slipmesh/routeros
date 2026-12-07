@@ -416,9 +416,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mikrotik-proto"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee500d537f658fab462ea8125cac95641514b5e0c8334dae9ffa5786c4bedfed"
+checksum = "dfc73c4d7c28989a7bef683a25941c5cdb2173b20c85e1914612e5232021b8f8"
 dependencies = [
  "hashbrown",
  "thiserror",
@@ -426,9 +426,9 @@ dependencies = [
 
 [[package]]
 name = "mikrotik-rs"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eca988258b8afbe7c046bfdb6862d8cd78646e1e6b6a1f2d1db921258078331c"
+checksum = "b6e606fb5579adf335fc9140dd4f18faa6e315b42479d02086101683b5260705"
 dependencies = [
  "mikrotik-proto",
  "mikrotik-tokio",
@@ -436,9 +436,9 @@ dependencies = [
 
 [[package]]
 name = "mikrotik-tokio"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a48a5141cb7f5f9b2d72dcea16eeb4a85ed5ebe7fb44092c151f9a1743151bba"
+checksum = "ccf8a5e66ff760f10b63dad626987ec3d77b4b9cc990d49a58c47f70492b78ee"
 dependencies = [
  "mikrotik-proto",
  "rustls",

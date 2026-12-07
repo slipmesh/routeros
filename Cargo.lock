@@ -81,8 +81,8 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "awg"
-version = "1.14.5+sm.4"
-source = "git+https://github.com/slipmesh/talos-extensions?tag=v1.14.5%2Bsm.4#17e67b3505159a2d92fb7c7927522b085a22e01f"
+version = "1.14.5+sm.5"
+source = "git+https://github.com/slipmesh/talos-extensions?tag=v1.14.5%2Bsm.5#464fcb6be3bc6c93c253197637357329231b44de"
 dependencies = [
  "anyhow",
  "base64",
@@ -249,8 +249,8 @@ dependencies = [
 
 [[package]]
 name = "common"
-version = "1.14.5+sm.4"
-source = "git+https://github.com/slipmesh/talos-extensions?tag=v1.14.5%2Bsm.4#17e67b3505159a2d92fb7c7927522b085a22e01f"
+version = "1.14.5+sm.5"
+source = "git+https://github.com/slipmesh/talos-extensions?tag=v1.14.5%2Bsm.5#464fcb6be3bc6c93c253197637357329231b44de"
 dependencies = [
  "anyhow",
  "base64",
@@ -1189,8 +1189,8 @@ dependencies = [
 
 [[package]]
 name = "router"
-version = "1.14.5+sm.4"
-source = "git+https://github.com/slipmesh/talos-extensions?tag=v1.14.5%2Bsm.4#17e67b3505159a2d92fb7c7927522b085a22e01f"
+version = "1.14.5+sm.5"
+source = "git+https://github.com/slipmesh/talos-extensions?tag=v1.14.5%2Bsm.5#464fcb6be3bc6c93c253197637357329231b44de"
 dependencies = [
  "anyhow",
  "common",

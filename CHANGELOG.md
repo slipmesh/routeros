@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [1.14.5+sm.3] - 2026-12-07
+
+### Build system 🛠️
+
+- Update non-major (release-1.14) (patch) (#111)
+- Update serde_json to 1.0.157 (release-1.14) (#117)
+- Update talos-extensions to v1.14.5+sm.5 (release-1.14) (#119)
+
 ## [1.14.5+sm.2] - 2026-12-03
 
 ### Build system 🛠️

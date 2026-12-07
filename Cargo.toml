@@ -23,11 +23,11 @@ awg = { git = "https://github.com/slipmesh/talos-extensions", tag = "v1.14.5+sm.
 router = { git = "https://github.com/slipmesh/talos-extensions", tag = "v1.14.5+sm.4", default-features = false }
 
 base64 = "0.23.1"
-mikrotik-rs = { version = "0.10.0", features = ["tokio-tls"] }
+mikrotik-rs = { version = "0.10.1", features = ["tokio-tls"] }
 
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-rustls = { version = "0.23.47", default-features = false, features = ["aws-lc-rs"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs"] }
 rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive"] }
 yaml_serde = "0.10.7"

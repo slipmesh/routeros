@@ -91,7 +91,9 @@ pub async fn connect(creds: &RouterCredentials) -> anyhow::Result<MikrotikDevice
     for cert in rustls_native_certs::load_native_certs().certs {
         roots.add(cert)?;
     }
-    let config = rustls::ClientConfig::builder()
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server_name = rustls::pki_types::ServerName::try_from(creds.host.clone())

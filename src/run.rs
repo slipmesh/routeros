@@ -9,10 +9,6 @@ use crate::slipmesh;
 use anyhow::Context;
 
 pub async fn run(cli: &Cli) -> anyhow::Result<ConvergeReport> {
-    rustls::crypto::aws_lc_rs::default_provider()
-        .install_default()
-        .map_err(|_| anyhow::anyhow!("failed to install default rustls crypto provider"))?;
-
     let configs =
         slipmesh::read_node(&cli.inputs, &cli.node).context("failed to read the node's configs")?;
 

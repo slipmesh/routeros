@@ -266,7 +266,7 @@ pub fn desired_state(
             name: format!("bgp-{}", peer.name),
             instance: BGP_INSTANCE.to_string(),
             local_address: own_ipv6_loopback,
-            local_role: "ibgp".to_string(),
+            local_role: if peer.rr_client { "ibgp-rr" } else { "ibgp" }.to_string(),
             remote_address,
             multihop: true,
             afi: BGP_AFI.to_string(),
@@ -723,10 +723,12 @@ mod tests {
             BgpPeerEntry {
                 name: "node-h".to_string(),
                 address: "3fff::2".parse().unwrap(),
+                rr_client: false,
             },
             BgpPeerEntry {
                 name: "node-d".to_string(),
                 address: "3fff::3".parse().unwrap(),
+                rr_client: false,
             },
         ];
         let state = desired_state(&awg_config(vec![]), &router, &[]).unwrap();
@@ -740,5 +742,24 @@ mod tests {
         assert_eq!(east.local_address, "3fff::1".parse::<Ipv6Addr>().unwrap());
         assert!(east.multihop);
         assert_eq!(east.afi, "ip,ipv6");
+    }
+
+    #[test]
+    fn only_a_peer_that_is_this_devices_client_gets_the_reflector_role() {
+        let mut router = router_config();
+        router.bgp_peers = [("node-a", "3fff::2", true), ("node-b", "3fff::3", false)]
+            .map(|(name, address, rr_client)| BgpPeerEntry {
+                name: name.to_string(),
+                address: address.parse().unwrap(),
+                rr_client,
+            })
+            .into();
+        let state = desired_state(&awg_config(vec![]), &router, &[]).unwrap();
+        let roles: Vec<_> = state
+            .bgp_connections
+            .iter()
+            .map(|c| (c.name.as_str(), c.local_role.as_str()))
+            .collect();
+        assert_eq!(roles, [("bgp-node-a", "ibgp-rr"), ("bgp-node-b", "ibgp")]);
     }
 }

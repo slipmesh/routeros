@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.0-rc.0+sm.1] - 2026-12-16
+
+### Added ✨
+
+- Reflect iBGP routes to a node's clients (#124)
+
+### Build system 🛠️
+
+- Update rust crate mikrotik-rs to 0.10.1 (main) (#116)
+- Update sliplib to v0.36.1 (main) (#121)
+- Update non-major (main) (#122)
+
+### CI/CD ⚙️
+
+- Move the shared workflows to v4.0.3 (#118)
+
 ## [1.15.0-beta.0+sm.6] - 2026-12-04
 
 ### Added ✨

@@ -834,7 +834,7 @@ impl Keyed for BgpConnections {
                 .unwrap_or_default()
                 .parse()
                 .unwrap_or(Ipv6Addr::UNSPECIFIED),
-            // Top-level, not under `local.`/`remote.`/`output.`: not confirmed on a device.
+            // Top-level, not under `local.`/`remote.`/`output.`.
             multihop: get_bool_flag(row, "multihop"),
             afi: get(row, "afi").unwrap_or_default().to_string(),
             output_network: get(row, "output.network").unwrap_or_default().to_string(),

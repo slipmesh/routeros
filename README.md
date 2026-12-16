@@ -50,6 +50,9 @@ A peer the device dials gets the `persistent_keepalive` of its entry in the node
 which the generator writes as 25 seconds for a link that sets none; `0`, or an entry without one,
 sends none. A peer the device only waits for gets none.
 
+The iBGP connection to a peer whose entry in the node's router config has `rr_client: true` gets
+`local.role` `ibgp-rr`, which reflects routes to that peer; every other gets `ibgp`.
+
 The interfaces of the node's links are named by `mesh.interface_prefix` and the peer's node name.
 The tool owns the interfaces in `interface wireguard` and the rows other tables hold on them, so a
 prefix that matches a port of the device takes nothing of that port. The tables it owns alone

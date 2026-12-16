@@ -19,12 +19,12 @@ path = "src/main.rs"
 [dependencies]
 # Ours, from a release tag: sliplib is not published to crates.io.
 # slipmesh.yaml and a node's configs, computed from it.
-sliplib-config = { git = "https://github.com/slipmesh/sliplib", rev = "40712cab413c258a57d066de35791a430b0fb7a9" }
-sliplib-mesh = { git = "https://github.com/slipmesh/sliplib", rev = "40712cab413c258a57d066de35791a430b0fb7a9" }
-sliplib-net = { git = "https://github.com/slipmesh/sliplib", rev = "40712cab413c258a57d066de35791a430b0fb7a9" }
-sliplib-runtime = { git = "https://github.com/slipmesh/sliplib", rev = "40712cab413c258a57d066de35791a430b0fb7a9", default-features = false }
-sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", rev = "40712cab413c258a57d066de35791a430b0fb7a9" }
-sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", rev = "40712cab413c258a57d066de35791a430b0fb7a9" }
+sliplib-config = { git = "https://github.com/slipmesh/sliplib", rev = "10328c439893e8f734a93a6a6b2e878cf50de668" }
+sliplib-mesh = { git = "https://github.com/slipmesh/sliplib", rev = "10328c439893e8f734a93a6a6b2e878cf50de668" }
+sliplib-net = { git = "https://github.com/slipmesh/sliplib", rev = "10328c439893e8f734a93a6a6b2e878cf50de668" }
+sliplib-runtime = { git = "https://github.com/slipmesh/sliplib", rev = "10328c439893e8f734a93a6a6b2e878cf50de668", default-features = false }
+sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", rev = "10328c439893e8f734a93a6a6b2e878cf50de668" }
+sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", rev = "10328c439893e8f734a93a6a6b2e878cf50de668" }
 mikrotik-rs = { version = "0.10.1", features = ["tokio-tls"] }
 
 anstream = "1.0.1"

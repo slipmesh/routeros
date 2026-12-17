@@ -360,6 +360,7 @@ mod tests {
             private_key: wg_key("own").into(),
             obfuscation: Default::default(),
             mtu: None,
+            fwmark: None,
             peers: vec![],
         }
     }

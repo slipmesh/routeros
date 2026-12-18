@@ -184,15 +184,9 @@ pub fn desired_state(
         use_bfd: false,
         disabled: false,
     }];
-    let mesh_names: Vec<&str> = awg.interfaces.iter().map(|i| i.name.as_str()).collect();
-    let mut matched_mesh: Vec<&str> = Vec::new();
-    for pattern in &router.ospf_interfaces {
-        for name in &mesh_names {
-            if pattern.matches(name) && !matched_mesh.contains(name) {
-                matched_mesh.push(name);
-            }
-        }
-    }
+    let ospf = |name: &&str| router.ospf_interfaces.iter().any(|p| p.matches(name));
+    let names = awg.interfaces.iter().map(|iface| iface.name.as_str());
+    let matched_mesh: Vec<&str> = names.filter(ospf).collect();
     for name in &matched_mesh {
         ospf_interface_templates.push(DesiredOspfInterfaceTemplate {
             interfaces: (*name).to_string(),

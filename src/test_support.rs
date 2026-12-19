@@ -1,6 +1,7 @@
 //! Fixtures shared by every module's tests. Key material is generated here and nowhere else: a
 //! key pasted into a test from a live config is published with the repository.
 
+use crate::diff::Held;
 use sliplib_secrets::wireguard::encode_key;
 
 /// A WireGuard-shaped key made of `label` repeated to 32 bytes: distinct per label, the same on
@@ -11,4 +12,11 @@ pub fn wg_key(label: &str) -> String {
         *b = l;
     }
     encode_key(&bytes)
+}
+
+pub fn held<D>(id: &str, value: D) -> Held<D> {
+    Held {
+        id: id.to_owned(),
+        value,
+    }
 }

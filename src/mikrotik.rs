@@ -2,12 +2,10 @@
 
 use crate::credentials::RouterCredentials;
 use crate::diff::{
-    self, CurrentAddressListEntry, CurrentBfdConfiguration, CurrentBgpConnection, CurrentIpAddress,
-    CurrentIpv6Address, CurrentListMember, CurrentOspfInterfaceTemplate, CurrentWireguardInterface,
-    CurrentWireguardPeer, DesiredAddressListEntry, DesiredBfdConfiguration, DesiredBgpConnection,
+    self, DesiredAddressListEntry, DesiredBfdConfiguration, DesiredBgpConnection,
     DesiredBgpInstance, DesiredBridge, DesiredIpAddress, DesiredIpv6Address, DesiredListMember,
     DesiredOspfArea, DesiredOspfInstance, DesiredOspfInterfaceTemplate, DesiredWireguardInterface,
-    DesiredWireguardPeer, HasId, Plan,
+    DesiredWireguardPeer, Held, Plan,
 };
 use anyhow::Context;
 use mikrotik_rs::proto::command::Cmd;
@@ -37,12 +35,7 @@ fn get_id(row: &Row) -> anyhow::Result<String> {
 }
 
 fn get_bool_flag(row: &Row, key: &str) -> bool {
-    crate::diff::passive_flag_is_true(get(row, key))
-}
-
-/// A passive row has the key with no value; a plain row has no key.
-fn get_flag_presence(row: &Row, key: &str) -> Option<String> {
-    row.contains_key(key).then(String::new)
+    get(row, key) == Some("true")
 }
 
 fn get_opt_u16(row: &Row, key: &str) -> anyhow::Result<Option<u16>> {
@@ -132,11 +125,11 @@ pub(crate) trait Table {
 }
 
 pub(crate) trait Keyed: Table + Sized {
-    type Current: HasId + Debug;
-    fn parse(row: &Row) -> anyhow::Result<Self::Current>;
-    fn is_ours(current: &Self::Current, ours: &[String]) -> bool;
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired>;
-    fn commands(_current: &[Self::Current], plan: &Plan<Self::Desired>) -> Vec<Command> {
+    /// `id` is the row's, for an error to name.
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired>;
+    fn is_ours(held: &Self::Desired, ours: &[String]) -> bool;
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired>;
+    fn commands(_current: &[Held<Self::Desired>], plan: &Plan<Self::Desired>) -> Vec<Command> {
         commands::<Self>(plan)
     }
 }
@@ -200,27 +193,39 @@ pub async fn send<T: Table>(device: &MikrotikDevice, commands: &[Command]) -> an
 pub async fn read<T: Keyed>(
     device: &MikrotikDevice,
     ours: &[String],
-) -> anyhow::Result<Vec<T::Current>> {
+) -> anyhow::Result<Vec<Held<T::Desired>>> {
     footprint::<T>(&print::<T>(device).await?, ours)
+}
+
+fn parse_held<T: Keyed>(row: &Row) -> anyhow::Result<Held<T::Desired>> {
+    let id = get_id(row)?;
+    let value = T::parse(row, &id)?;
+    Ok(Held { id, value })
 }
 
 /// A row that does not parse is kept, to be refused.
 pub(crate) fn footprint<T: Keyed>(
     rows: &[Row],
     ours: &[String],
-) -> anyhow::Result<Vec<T::Current>> {
+) -> anyhow::Result<Vec<Held<T::Desired>>> {
     rows.iter()
-        .map(|row| T::parse(row).context(T::NAME))
-        .filter(|row| row.as_ref().map_or(true, |c| T::is_ours(c, ours)))
+        .map(|row| parse_held::<T>(row).context(T::NAME))
+        .filter(|row| {
+            row.as_ref()
+                .map_or(true, |held| T::is_ours(&held.value, ours))
+        })
         .collect()
 }
 
 pub async fn read_singleton<T: Singleton>(
     device: &MikrotikDevice,
     name: &str,
-) -> anyhow::Result<Option<(String, T::Desired)>> {
+) -> anyhow::Result<Option<Held<T::Desired>>> {
     let rows = print::<T>(device).await?;
-    Ok(by_name::<T>(&rows, name)?.map(|(id, row)| (id, T::parse(row))))
+    Ok(by_name::<T>(&rows, name)?.map(|(id, row)| Held {
+        id,
+        value: T::parse(row),
+    }))
 }
 
 fn by_name<'r, T: Table>(rows: &'r [Row], name: &str) -> anyhow::Result<Option<(String, &'r Row)>> {
@@ -258,13 +263,10 @@ impl Table for WireguardInterfaces {
 }
 
 impl Keyed for WireguardInterfaces {
-    type Current = CurrentWireguardInterface;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentWireguardInterface {
-            name: get_required(row, "name", &id)?.to_string(),
-            listen_port: get_required(row, "listen-port", &id)?
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredWireguardInterface {
+            name: get_required(row, "name", id)?.to_string(),
+            listen_port: get_required(row, "listen-port", id)?
                 .parse()
                 .map_err(|e| anyhow::anyhow!("listen-port is not a u16: {e}"))?,
             private_key_b64: get(row, "private-key").unwrap_or_default().into(),
@@ -273,15 +275,14 @@ impl Keyed for WireguardInterfaces {
                 .map(|mtu| mtu.parse())
                 .transpose()
                 .map_err(|e| anyhow::anyhow!("mtu is not a number: {e}"))?,
-            id,
         })
     }
 
-    fn is_ours(_: &Self::Current, _: &[String]) -> bool {
+    fn is_ours(_: &Self::Desired, _: &[String]) -> bool {
         true
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::wireguard_interfaces(current, desired)
     }
 }
@@ -316,12 +317,9 @@ impl Table for WireguardPeers {
 }
 
 impl Keyed for WireguardPeers {
-    type Current = CurrentWireguardPeer;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentWireguardPeer {
-            interface: get_required(row, "interface", &id)?.to_string(),
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredWireguardPeer {
+            interface: get_required(row, "interface", id)?.to_string(),
             // RouterOS peers have no `name`; the label is kept in `comment`.
             name: get(row, "comment").unwrap_or_default().to_string(),
             public_key_b64: get(row, "public-key").unwrap_or_default().to_string(),
@@ -332,15 +330,14 @@ impl Keyed for WireguardPeers {
             persistent_keepalive: get_opt_keepalive_seconds(row, "persistent-keepalive")?
                 .filter(|&seconds| seconds != 0),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
-    fn is_ours(_: &Self::Current, _: &[String]) -> bool {
+    fn is_ours(_: &Self::Desired, _: &[String]) -> bool {
         true
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::wireguard_peers(current, desired)
     }
 }
@@ -366,23 +363,19 @@ impl Table for IpAddresses {
 }
 
 impl Keyed for IpAddresses {
-    type Current = CurrentIpAddress;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentIpAddress {
-            address: get_required(row, "address", &id)?.to_string(),
-            interface: get_required(row, "interface", &id)?.to_string(),
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredIpAddress {
+            address: get_required(row, "address", id)?.to_string(),
+            interface: get_required(row, "interface", id)?.to_string(),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
-    fn is_ours(a: &Self::Current, ours: &[String]) -> bool {
+    fn is_ours(a: &Self::Desired, ours: &[String]) -> bool {
         diff::is_ours(&a.interface, ours)
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::ip_addresses(current, desired)
     }
 }
@@ -396,7 +389,9 @@ pub async fn read_physically_connected_prefixes(
 fn physically_connected(rows: &[Row]) -> anyhow::Result<Vec<(String, Ipv4Net)>> {
     let mut prefixes = Vec::new();
     for row in rows {
-        let a = IpAddresses::parse(row).context(IpAddresses::NAME)?;
+        let a = parse_held::<IpAddresses>(row)
+            .context(IpAddresses::NAME)?
+            .value;
         // Every address is a candidate but an orphaned raw id's and the loopback's.
         if crate::diff::is_raw_orphan_id(&a.interface) || a.interface == ROUTER_LOOPBACK {
             continue;
@@ -436,23 +431,19 @@ impl Table for ListMembers {
 }
 
 impl Keyed for ListMembers {
-    type Current = CurrentListMember;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentListMember {
-            list: get_required(row, "list", &id)?.to_string(),
-            interface: get_required(row, "interface", &id)?.to_string(),
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredListMember {
+            list: get_required(row, "list", id)?.to_string(),
+            interface: get_required(row, "interface", id)?.to_string(),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
-    fn is_ours(m: &Self::Current, ours: &[String]) -> bool {
+    fn is_ours(m: &Self::Desired, ours: &[String]) -> bool {
         m.list == crate::config::LAN_LIST && diff::is_ours(&m.interface, ours)
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::list_members(current, desired)
     }
 }
@@ -514,28 +505,23 @@ impl Table for Ipv6Addresses {
 }
 
 impl Keyed for Ipv6Addresses {
-    type Current = CurrentIpv6Address;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentIpv6Address {
-            address: get_required(row, "address", &id)?.to_string(),
-            interface: get_required(row, "interface", &id)?.to_string(),
-            // Not confirmed on a device.
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredIpv6Address {
+            address: get_required(row, "address", id)?.to_string(),
+            interface: get_required(row, "interface", id)?.to_string(),
             advertise: get_bool_flag(row, "advertise"),
-            auto_link_local: get_bool_flag(row, "auto-link-local"),
+            auto_link_local: Some(get_bool_flag(row, "auto-link-local")),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
     /// RouterOS gives every link the same generated link-local, and its DAD marks all but one
     /// invalid; the loopback's would be redistributed into OSPF. So no generated one is kept.
-    fn is_ours(a: &Self::Current, ours: &[String]) -> bool {
+    fn is_ours(a: &Self::Desired, ours: &[String]) -> bool {
         diff::is_ours(&a.interface, ours)
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::ipv6_addresses(current, desired)
     }
 }
@@ -635,24 +621,20 @@ impl Table for BfdConfigurations {
 }
 
 impl Keyed for BfdConfigurations {
-    type Current = CurrentBfdConfiguration;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentBfdConfiguration {
-            interfaces: get_required(row, "interfaces", &id)?.to_string(),
-            min_rx: get(row, "min-rx").map(str::to_string),
-            min_tx: get(row, "min-tx").map(str::to_string),
-            multiplier: get_opt_u16(row, "multiplier")?,
-            id,
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredBfdConfiguration {
+            interfaces: get_required(row, "interfaces", id)?.to_string(),
+            min_rx: get(row, "min-rx").unwrap_or_default().to_string(),
+            min_tx: get(row, "min-tx").unwrap_or_default().to_string(),
+            multiplier: get_opt_u16(row, "multiplier")?.unwrap_or_default(),
         })
     }
 
-    fn is_ours(_: &Self::Current, _: &[String]) -> bool {
+    fn is_ours(_: &Self::Desired, _: &[String]) -> bool {
         true
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::bfd_configurations(current, desired)
     }
 }
@@ -683,33 +665,30 @@ impl Table for OspfInterfaceTemplates {
 }
 
 impl Keyed for OspfInterfaceTemplates {
-    type Current = CurrentOspfInterfaceTemplate;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentOspfInterfaceTemplate {
-            interfaces: get_required(row, "interfaces", &id)?.to_string(),
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredOspfInterfaceTemplate {
+            interfaces: get_required(row, "interfaces", id)?.to_string(),
             area: get(row, "area").unwrap_or_default().to_string(),
             type_: get(row, "type").map(str::to_string),
             cost: get_opt_u16(row, "cost")?,
             hello_interval: get(row, "hello-interval").map(str::to_string),
             dead_interval: get(row, "dead-interval").map(str::to_string),
-            passive_raw: get_flag_presence(row, "passive"),
+            // A passive row has the key with no value; a plain row has no key.
+            passive: row.contains_key("passive"),
             use_bfd: get_bool_flag(row, "use-bfd"),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
-    fn is_ours(_: &Self::Current, _: &[String]) -> bool {
+    fn is_ours(_: &Self::Desired, _: &[String]) -> bool {
         true
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::ospf_interface_templates(current, desired)
     }
 
-    fn commands(current: &[Self::Current], plan: &Plan<Self::Desired>) -> Vec<Command> {
+    fn commands(current: &[Held<Self::Desired>], plan: &Plan<Self::Desired>) -> Vec<Command> {
         let unsets = diff::passive_to_unset(current, plan)
             .into_iter()
             .map(|id| Command::Unset(id, "passive"));
@@ -738,23 +717,19 @@ impl Table for BgpNetworks {
 }
 
 impl Keyed for BgpNetworks {
-    type Current = CurrentAddressListEntry;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentAddressListEntry {
-            list: get_required(row, "list", &id)?.to_string(),
-            address: get_required(row, "address", &id)?.to_string(),
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredAddressListEntry {
+            list: get_required(row, "list", id)?.to_string(),
+            address: get_required(row, "address", id)?.to_string(),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
-    fn is_ours(e: &Self::Current, _ours: &[String]) -> bool {
+    fn is_ours(e: &Self::Desired, _ours: &[String]) -> bool {
         e.list == crate::config::BGP_NETWORKS_LIST
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::bgp_networks(current, desired)
     }
 }
@@ -820,12 +795,9 @@ impl Table for BgpConnections {
 }
 
 impl Keyed for BgpConnections {
-    type Current = CurrentBgpConnection;
-
-    fn parse(row: &Row) -> anyhow::Result<Self::Current> {
-        let id = get_id(row)?;
-        Ok(CurrentBgpConnection {
-            name: get_required(row, "name", &id)?.to_string(),
+    fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
+        Ok(DesiredBgpConnection {
+            name: get_required(row, "name", id)?.to_string(),
             instance: get(row, "instance").unwrap_or_default().to_string(),
             local_address: get(row, "local.address")
                 .unwrap_or_default()
@@ -841,15 +813,14 @@ impl Keyed for BgpConnections {
             afi: get(row, "afi").unwrap_or_default().to_string(),
             output_network: get(row, "output.network").unwrap_or_default().to_string(),
             disabled: get_bool_flag(row, "disabled"),
-            id,
         })
     }
 
-    fn is_ours(_: &Self::Current, _: &[String]) -> bool {
+    fn is_ours(_: &Self::Desired, _: &[String]) -> bool {
         true
     }
 
-    fn plan(current: &[Self::Current], desired: &[Self::Desired]) -> Plan<Self::Desired> {
+    fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::bgp_connections(current, desired)
     }
 }
@@ -857,7 +828,7 @@ impl Keyed for BgpConnections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::wg_key;
+    use crate::test_support::{held, wg_key};
 
     fn row(pairs: &[(&str, &str)]) -> Row {
         pairs
@@ -886,8 +857,7 @@ mod tests {
             ("listen-port", "51820"),
             ("private-key", "abc="),
         ]);
-        let iface = WireguardInterfaces::parse(&r).unwrap();
-        assert_eq!(iface.id, "*1");
+        let iface = WireguardInterfaces::parse(&r, "*1").unwrap();
         assert_eq!(iface.name, "mesh-east");
         assert_eq!(iface.listen_port, 51820);
         assert_eq!(iface.private_key_b64.expose(), "abc=");
@@ -895,7 +865,10 @@ mod tests {
         assert_eq!(iface.mtu, None);
 
         r.insert("mtu".to_string(), Some("1420".to_string()));
-        assert_eq!(WireguardInterfaces::parse(&r).unwrap().mtu, Some(1420));
+        assert_eq!(
+            WireguardInterfaces::parse(&r, "*1").unwrap().mtu,
+            Some(1420)
+        );
     }
 
     #[test]
@@ -907,7 +880,7 @@ mod tests {
             ("public-key", "pub="),
             ("allowed-address", "0.0.0.0/0,::/0"),
         ]);
-        let peer = WireguardPeers::parse(&r).unwrap();
+        let peer = WireguardPeers::parse(&r, "*1").unwrap();
         assert_eq!(peer.name, "east1");
     }
 
@@ -918,11 +891,10 @@ mod tests {
             ("interfaces", "router-lo"),
             ("area", "backbone"),
         ]);
-        assert_eq!(OspfInterfaceTemplates::parse(&r).unwrap().passive_raw, None);
+        assert!(!OspfInterfaceTemplates::parse(&r, "*1").unwrap().passive);
 
         r.insert("passive".to_string(), None);
-        let t = OspfInterfaceTemplates::parse(&r).unwrap();
-        assert!(crate::diff::passive_flag_is_true(t.passive_raw.as_deref()));
+        assert!(OspfInterfaceTemplates::parse(&r, "*1").unwrap().passive);
     }
 
     fn ipv6_address(address: &str, auto_link_local: Option<bool>) -> DesiredIpv6Address {
@@ -951,7 +923,7 @@ mod tests {
             ("interface", "router-lo"),
             ("advertise", "false"),
         ]);
-        let a = Ipv6Addresses::parse(&r).unwrap();
+        let a = Ipv6Addresses::parse(&r, "*1").unwrap();
         assert_eq!(a.address, "3fff::1/128");
         assert_eq!(a.interface, "router-lo");
         assert!(!a.advertise);
@@ -970,7 +942,7 @@ mod tests {
             ("afi", "ip"),
             ("output.network", "bgp-networks"),
         ]);
-        let c = BgpConnections::parse(&r).unwrap();
+        let c = BgpConnections::parse(&r, "*1").unwrap();
         assert_eq!(c.local_address, "3fff::1".parse::<Ipv6Addr>().unwrap());
         assert_eq!(c.remote_address, "3fff::2".parse::<Ipv6Addr>().unwrap());
         assert!(c.multihop);
@@ -1027,7 +999,7 @@ mod tests {
             ("persistent-keepalive", "0s"),
         ] {
             let r = row(&[(".id", "*1"), ("interface", "mesh-a"), (key, written)]);
-            let peer = WireguardPeers::parse(&r).unwrap();
+            let peer = WireguardPeers::parse(&r, "*1").unwrap();
             assert_eq!(
                 (peer.endpoint_port, peer.persistent_keepalive),
                 (None, None),
@@ -1092,14 +1064,14 @@ mod tests {
     #[test]
     fn the_ip_addresses_read_are_those_on_this_tools_interfaces() {
         let read = footprint::<IpAddresses>(&rows_on_interfaces("192.0.2.1/32"), &ours()).unwrap();
-        let interfaces: Vec<&str> = read.iter().map(|a| a.interface.as_str()).collect();
+        let interfaces: Vec<&str> = read.iter().map(|a| a.value.interface.as_str()).collect();
         assert_eq!(interfaces, OURS);
     }
 
     #[test]
     fn the_ipv6_addresses_read_are_those_on_this_tools_interfaces() {
         let read = footprint::<Ipv6Addresses>(&rows_on_interfaces("fe80::1/64"), &ours()).unwrap();
-        let interfaces: Vec<&str> = read.iter().map(|a| a.interface.as_str()).collect();
+        let interfaces: Vec<&str> = read.iter().map(|a| a.value.interface.as_str()).collect();
         assert_eq!(interfaces, OURS);
     }
 
@@ -1113,7 +1085,7 @@ mod tests {
             ("list", "WAN"),
         ]));
         let read = footprint::<ListMembers>(&rows, &ours()).unwrap();
-        let interfaces: Vec<&str> = read.iter().map(|m| m.interface.as_str()).collect();
+        let interfaces: Vec<&str> = read.iter().map(|m| m.value.interface.as_str()).collect();
         assert_eq!(interfaces, OURS);
     }
 
@@ -1124,9 +1096,7 @@ mod tests {
         assert!(footprint::<Ipv6Addresses>(&unparsed, &[]).is_err());
         assert!(footprint::<ListMembers>(&unparsed, &[]).is_err());
         assert!(footprint::<BgpNetworks>(&unparsed, &[]).is_err());
-        assert!(
-            WireguardInterfaces::parse(&row(&[(".id", "*1"), ("listen-port", "51820")])).is_err()
-        );
+        assert!(WireguardInterfaces::parse(&row(&[("listen-port", "51820")]), "*1").is_err());
     }
 
     #[test]
@@ -1222,13 +1192,7 @@ mod tests {
 
     #[test]
     fn a_templates_passive_is_unset_after_every_other_command() {
-        let mut current = OspfInterfaceTemplates::parse(&row(&[
-            (".id", "*1"),
-            ("interfaces", "router-lo"),
-            ("area", "backbone"),
-        ]))
-        .unwrap();
-        current.passive_raw = Some(String::new());
+        let current = held("*1", template("router-lo", true));
         let plan = Plan {
             add: vec![template("wg-east", false)],
             update: vec![("*1".to_owned(), template("router-lo", false))],

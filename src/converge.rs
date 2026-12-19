@@ -1,7 +1,7 @@
 //! Reads, diffs and, unless `--check`, writes every RouterOS table of a run, in dependency order.
 
 use crate::config::DesiredState;
-use crate::diff::{self, CurrentWireguardInterface, DesiredWireguardInterface, Plan};
+use crate::diff::{self, DesiredWireguardInterface, Held, Plan};
 use crate::mikrotik::{
     self, BfdConfigurations, BgpConnections, BgpInstance, BgpNetworks, IpAddresses, Ipv6Addresses,
     Keyed, ListMembers, LoopbackBridge, OspfArea, OspfInstance, OspfInterfaceTemplates, Singleton,
@@ -31,17 +31,14 @@ impl ConvergeReport {
     }
 
     /// `current` turns a removed id back into its row for `--diff`.
-    fn record<C: crate::diff::HasId + std::fmt::Debug, D: std::fmt::Debug>(
-        &mut self,
-        table: &str,
-        current: &[C],
-        plan: &Plan<D>,
-    ) {
+    fn record<D: std::fmt::Debug>(&mut self, table: &str, current: &[Held<D>], plan: &Plan<D>) {
         self.record_changes(table, plan);
         self.removed += plan.remove.len();
         for id in &plan.remove {
-            match current.iter().find(|c| c.id() == id) {
-                Some(c) => self.diff_lines.push(format!("- {table}: {c:?}")),
+            match current.iter().find(|c| &c.id == id) {
+                Some(c) => self
+                    .diff_lines
+                    .push(format!("- {table} ({id}): {:?}", c.value)),
                 None => self.diff_lines.push(format!("- {table} ({id})")),
             }
         }
@@ -67,19 +64,19 @@ fn only_add_update<D: Clone>(plan: &Plan<D>) -> Plan<D> {
 /// Only this tool writes `interface wireguard`, so every interface it holds is ours.
 fn our_interfaces(
     asked: &[DesiredWireguardInterface],
-    held: &[CurrentWireguardInterface],
+    held: &[Held<DesiredWireguardInterface>],
 ) -> Vec<String> {
     asked
         .iter()
         .map(|interface| &interface.name)
-        .chain(held.iter().map(|interface| &interface.name))
+        .chain(held.iter().map(|interface| &interface.value.name))
         .cloned()
         .collect()
 }
 
 fn plan_of<T: Keyed>(
     report: &mut ConvergeReport,
-    current: &[T::Current],
+    current: &[Held<T::Desired>],
     desired: &[T::Desired],
 ) -> Plan<T::Desired> {
     let plan = T::plan(current, desired);
@@ -89,7 +86,7 @@ fn plan_of<T: Keyed>(
 
 async fn write<T: Keyed>(
     device: &MikrotikDevice,
-    current: &[T::Current],
+    current: &[Held<T::Desired>],
     plan: &Plan<T::Desired>,
     apply: bool,
 ) -> anyhow::Result<()> {
@@ -200,7 +197,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::wg_key;
+    use crate::test_support::{held, wg_key};
 
     fn row(pairs: &[(&str, &str)]) -> mikrotik::Row {
         pairs
@@ -211,15 +208,14 @@ mod tests {
 
     #[test]
     fn what_lies_on_an_interface_only_the_device_still_holds_goes_in_one_run() {
-        let held = CurrentWireguardInterface {
-            id: "*1".to_owned(),
+        let interface = DesiredWireguardInterface {
             name: "mesh-gone".to_owned(),
             listen_port: 51820,
             private_key_b64: wg_key("own").into(),
             disabled: false,
             mtu: None,
         };
-        let ours = our_interfaces(&[], &[held]);
+        let ours = our_interfaces(&[], &[held("*1", interface)]);
 
         let member = row(&[(".id", "*2"), ("list", "LAN"), ("interface", "mesh-gone")]);
         let members = mikrotik::footprint::<ListMembers>(&[member], &ours).unwrap();
@@ -241,26 +237,20 @@ mod tests {
             interface: "router-lo".to_owned(),
             disabled: false,
         };
-        let held = crate::diff::CurrentIpAddress {
-            id: "*3".to_owned(),
-            address: "192.0.2.3/32".to_owned(),
-            interface: "router-lo".to_owned(),
-            disabled: false,
-        };
         let plan = Plan {
             add: vec![ip("192.0.2.1/32")],
             update: vec![("*2".to_owned(), ip("192.0.2.2/32"))],
             remove: vec!["*3".to_owned(), "*9".to_owned()],
         };
         let mut report = ConvergeReport::default();
-        report.record("ip address", &[held], &plan);
+        report.record("ip address", &[held("*3", ip("192.0.2.3/32"))], &plan);
         assert_eq!((report.added, report.updated, report.removed), (1, 1, 2));
         assert_eq!(
             report.diff_lines,
             [
                 r#"+ ip address: DesiredIpAddress { address: "192.0.2.1/32", interface: "router-lo", disabled: false }"#,
                 r#"~ ip address (*2): DesiredIpAddress { address: "192.0.2.2/32", interface: "router-lo", disabled: false }"#,
-                r#"- ip address: CurrentIpAddress { id: "*3", address: "192.0.2.3/32", interface: "router-lo", disabled: false }"#,
+                r#"- ip address (*3): DesiredIpAddress { address: "192.0.2.3/32", interface: "router-lo", disabled: false }"#,
                 "- ip address (*9)",
             ]
         );

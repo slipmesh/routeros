@@ -20,35 +20,33 @@ impl<D> Plan<D> {
     }
 }
 
-pub trait HasId {
-    fn id(&self) -> &str;
+/// A row the device holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held<D> {
+    pub id: String,
+    pub value: D,
 }
 
-fn diff<C, D, K>(
-    current: &[C],
+/// `unchanged` takes the held value, then the desired one.
+fn diff<D: Clone, K: Eq + Hash>(
+    current: &[Held<D>],
     desired: &[D],
-    current_key: impl Fn(&C) -> K,
-    desired_key: impl Fn(&D) -> K,
-    unchanged: impl Fn(&C, &D) -> bool,
-) -> Plan<D>
-where
-    C: HasId,
-    D: Clone,
-    K: Eq + Hash,
-{
-    let mut desired_by_key: HashMap<K, &D> = desired.iter().map(|d| (desired_key(d), d)).collect();
+    key: impl Fn(&D) -> K,
+    unchanged: impl Fn(&D, &D) -> bool,
+) -> Plan<D> {
+    let mut desired_by_key: HashMap<K, &D> = desired.iter().map(|d| (key(d), d)).collect();
 
     let mut remove = Vec::new();
     let mut update = Vec::new();
 
     for c in current {
-        match desired_by_key.remove(&current_key(c)) {
+        match desired_by_key.remove(&key(&c.value)) {
             Some(d) => {
-                if !unchanged(c, d) {
-                    update.push((c.id().to_owned(), d.clone()));
+                if !unchanged(&c.value, d) {
+                    update.push((c.id.clone(), d.clone()));
                 }
             }
-            None => remove.push(c.id().to_owned()),
+            None => remove.push(c.id.clone()),
         }
     }
 
@@ -61,22 +59,17 @@ where
     }
 }
 
-pub fn singleton<T: PartialEq + Clone>(current: Option<&(String, T)>, desired: &T) -> Plan<T> {
+pub fn singleton<D: PartialEq + Clone>(current: Option<&Held<D>>, desired: &D) -> Plan<D> {
     let (add, update) = match current {
         None => (vec![desired.clone()], vec![]),
-        Some((_, existing)) if existing == desired => (vec![], vec![]),
-        Some((id, _)) => (vec![], vec![(id.clone(), desired.clone())]),
+        Some(held) if held.value == *desired => (vec![], vec![]),
+        Some(held) => (vec![], vec![(held.id.clone(), desired.clone())]),
     };
     Plan {
         add,
         update,
         remove: vec![],
     }
-}
-
-/// RouterOS sends a set flag-style property (`passive`) as an empty string.
-pub fn passive_flag_is_true(raw: Option<&str>) -> bool {
-    matches!(raw, Some("") | Some("true"))
 }
 
 /// RouterOS leaves a raw id (`*<hex>`) in place of a deleted interface.
@@ -99,30 +92,13 @@ pub struct DesiredWireguardInterface {
     pub mtu: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentWireguardInterface {
-    pub id: String,
-    pub name: String,
-    pub listen_port: u16,
-    pub private_key_b64: PrivateKey,
-    pub disabled: bool,
-    pub mtu: Option<u32>,
-}
-
-impl HasId for CurrentWireguardInterface {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn wireguard_interfaces(
-    current: &[CurrentWireguardInterface],
+    current: &[Held<DesiredWireguardInterface>],
     desired: &[DesiredWireguardInterface],
 ) -> Plan<DesiredWireguardInterface> {
     diff(
         current,
         desired,
-        |c| c.name.clone(),
         |d| d.name.clone(),
         |c, d| {
             // RouterOS reads a key back clamped: compared as text, each run would rewrite it.
@@ -145,42 +121,15 @@ pub struct DesiredWireguardPeer {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentWireguardPeer {
-    pub id: String,
-    pub interface: String,
-    pub name: String,
-    pub public_key_b64: String,
-    pub allowed_address: String,
-    pub endpoint_address: Option<String>,
-    pub endpoint_port: Option<u16>,
-    pub persistent_keepalive: Option<u16>,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentWireguardPeer {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn wireguard_peers(
-    current: &[CurrentWireguardPeer],
+    current: &[Held<DesiredWireguardPeer>],
     desired: &[DesiredWireguardPeer],
 ) -> Plan<DesiredWireguardPeer> {
     diff(
         current,
         desired,
-        |c| (c.interface.clone(), c.name.clone()),
         |d| (d.interface.clone(), d.name.clone()),
-        |c, d| {
-            c.public_key_b64 == d.public_key_b64
-                && c.allowed_address == d.allowed_address
-                && c.endpoint_address == d.endpoint_address
-                && c.endpoint_port == d.endpoint_port
-                && c.persistent_keepalive == d.persistent_keepalive
-                && c.disabled == d.disabled
-        },
+        PartialEq::eq,
     )
 }
 
@@ -191,30 +140,15 @@ pub struct DesiredIpAddress {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentIpAddress {
-    pub id: String,
-    pub address: String,
-    pub interface: String,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentIpAddress {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn ip_addresses(
-    current: &[CurrentIpAddress],
+    current: &[Held<DesiredIpAddress>],
     desired: &[DesiredIpAddress],
 ) -> Plan<DesiredIpAddress> {
     diff(
         current,
         desired,
-        |c| (c.interface.clone(), c.address.clone()),
         |d| (d.interface.clone(), d.address.clone()),
-        |c, d| c.disabled == d.disabled,
+        PartialEq::eq,
     )
 }
 
@@ -228,34 +162,18 @@ pub struct DesiredIpv6Address {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentIpv6Address {
-    pub id: String,
-    pub address: String,
-    pub interface: String,
-    pub advertise: bool,
-    pub auto_link_local: bool,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentIpv6Address {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn ipv6_addresses(
-    current: &[CurrentIpv6Address],
+    current: &[Held<DesiredIpv6Address>],
     desired: &[DesiredIpv6Address],
 ) -> Plan<DesiredIpv6Address> {
     diff(
         current,
         desired,
-        |c| (c.interface.clone(), c.address.clone()),
         |d| (d.interface.clone(), d.address.clone()),
         |c, d| {
             c.advertise == d.advertise
-                && d.auto_link_local.is_none_or(|v| v == c.auto_link_local)
+                && d.auto_link_local
+                    .is_none_or(|v| c.auto_link_local == Some(v))
                 && c.disabled == d.disabled
         },
     )
@@ -268,30 +186,15 @@ pub struct DesiredListMember {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentListMember {
-    pub id: String,
-    pub list: String,
-    pub interface: String,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentListMember {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn list_members(
-    current: &[CurrentListMember],
+    current: &[Held<DesiredListMember>],
     desired: &[DesiredListMember],
 ) -> Plan<DesiredListMember> {
     diff(
         current,
         desired,
-        |c| (c.list.clone(), c.interface.clone()),
         |d| (d.list.clone(), d.interface.clone()),
-        |c, d| c.disabled == d.disabled,
+        PartialEq::eq,
     )
 }
 
@@ -308,51 +211,25 @@ pub struct DesiredOspfInterfaceTemplate {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentOspfInterfaceTemplate {
-    pub id: String,
-    pub interfaces: String,
-    pub use_bfd: bool,
-    pub area: String,
-    pub type_: Option<String>,
-    pub cost: Option<u16>,
-    pub hello_interval: Option<String>,
-    pub dead_interval: Option<String>,
-    pub passive_raw: Option<String>,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentOspfInterfaceTemplate {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 /// `set` with `passive=no` leaves RouterOS's flag on, so these need an `unset`.
 pub fn passive_to_unset(
-    current: &[CurrentOspfInterfaceTemplate],
+    current: &[Held<DesiredOspfInterfaceTemplate>],
     plan: &Plan<DesiredOspfInterfaceTemplate>,
 ) -> Vec<String> {
     plan.update
         .iter()
-        .filter(|(id, d)| {
-            !d.passive
-                && current
-                    .iter()
-                    .any(|c| &c.id == id && passive_flag_is_true(c.passive_raw.as_deref()))
-        })
+        .filter(|(id, d)| !d.passive && current.iter().any(|c| &c.id == id && c.value.passive))
         .map(|(id, _)| id.clone())
         .collect()
 }
 
 pub fn ospf_interface_templates(
-    current: &[CurrentOspfInterfaceTemplate],
+    current: &[Held<DesiredOspfInterfaceTemplate>],
     desired: &[DesiredOspfInterfaceTemplate],
 ) -> Plan<DesiredOspfInterfaceTemplate> {
     diff(
         current,
         desired,
-        |c| c.interfaces.clone(),
         |d| d.interfaces.clone(),
         |c, d| {
             // RouterOS reads back its own defaults for fields left unset.
@@ -367,7 +244,7 @@ pub fn ospf_interface_templates(
                     .is_none_or(|v| c.dead_interval.as_ref() == Some(v))
                 && c.disabled == d.disabled
                 && c.use_bfd == d.use_bfd
-                && passive_flag_is_true(c.passive_raw.as_deref()) == d.passive
+                && c.passive == d.passive
         },
     )
 }
@@ -381,36 +258,11 @@ pub struct DesiredBfdConfiguration {
     pub multiplier: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentBfdConfiguration {
-    pub id: String,
-    pub interfaces: String,
-    pub min_rx: Option<String>,
-    pub min_tx: Option<String>,
-    pub multiplier: Option<u16>,
-}
-
-impl HasId for CurrentBfdConfiguration {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn bfd_configurations(
-    current: &[CurrentBfdConfiguration],
+    current: &[Held<DesiredBfdConfiguration>],
     desired: &[DesiredBfdConfiguration],
 ) -> Plan<DesiredBfdConfiguration> {
-    diff(
-        current,
-        desired,
-        |c| c.interfaces.clone(),
-        |d| d.interfaces.clone(),
-        |c, d| {
-            c.min_rx.as_deref() == Some(d.min_rx.as_str())
-                && c.min_tx.as_deref() == Some(d.min_tx.as_str())
-                && c.multiplier == Some(d.multiplier)
-        },
-    )
+    diff(current, desired, |d| d.interfaces.clone(), PartialEq::eq)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,30 +272,15 @@ pub struct DesiredAddressListEntry {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentAddressListEntry {
-    pub id: String,
-    pub list: String,
-    pub address: String,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentAddressListEntry {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn bgp_networks(
-    current: &[CurrentAddressListEntry],
+    current: &[Held<DesiredAddressListEntry>],
     desired: &[DesiredAddressListEntry],
 ) -> Plan<DesiredAddressListEntry> {
     diff(
         current,
         desired,
-        |c| (c.list.clone(), c.address.clone()),
         |d| (d.list.clone(), d.address.clone()),
-        |c, d| c.disabled == d.disabled,
+        PartialEq::eq,
     )
 }
 
@@ -497,51 +334,17 @@ pub struct DesiredBgpConnection {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurrentBgpConnection {
-    pub id: String,
-    pub name: String,
-    pub instance: String,
-    pub local_address: Ipv6Addr,
-    pub local_role: String,
-    pub remote_address: Ipv6Addr,
-    pub multihop: bool,
-    pub afi: String,
-    pub output_network: String,
-    pub disabled: bool,
-}
-
-impl HasId for CurrentBgpConnection {
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 pub fn bgp_connections(
-    current: &[CurrentBgpConnection],
+    current: &[Held<DesiredBgpConnection>],
     desired: &[DesiredBgpConnection],
 ) -> Plan<DesiredBgpConnection> {
-    diff(
-        current,
-        desired,
-        |c| c.name.clone(),
-        |d| d.name.clone(),
-        |c, d| {
-            c.instance == d.instance
-                && c.local_address == d.local_address
-                && c.local_role == d.local_role
-                && c.remote_address == d.remote_address
-                && c.multihop == d.multihop
-                && c.afi == d.afi
-                && c.output_network == d.output_network
-                && c.disabled == d.disabled
-        },
-    )
+    diff(current, desired, |d| d.name.clone(), PartialEq::eq)
 }
 
 #[cfg(test)]
 mod singleton_tests {
     use super::*;
+    use crate::test_support::held;
 
     #[test]
     fn a_singleton_is_created_left_or_updated_by_id() {
@@ -552,10 +355,11 @@ mod singleton_tests {
         };
         let cases = [
             (None, "desired", plan(&["desired"], &[])),
-            (Some(("id1".to_string(), "same")), "same", plan(&[], &[])),
-            (Some(("id1".to_string(), "old")), "new", plan(&[], &["new"])),
+            (Some("same"), "same", plan(&[], &[])),
+            (Some("old"), "new", plan(&[], &["new"])),
         ];
         for (current, desired, expected) in cases {
+            let current = current.map(|value| held("id1", value));
             assert_eq!(singleton(current.as_ref(), &desired), expected);
         }
     }
@@ -564,7 +368,7 @@ mod singleton_tests {
 #[cfg(test)]
 mod wireguard_interfaces_tests {
     use super::*;
-    use crate::test_support::wg_key;
+    use crate::test_support::{held, wg_key};
     use sliplib_secrets::wireguard::encode_key;
 
     fn desired(name: &str, port: u16) -> DesiredWireguardInterface {
@@ -577,15 +381,17 @@ mod wireguard_interfaces_tests {
         }
     }
 
-    fn current(id: &str, name: &str, port: u16) -> CurrentWireguardInterface {
-        CurrentWireguardInterface {
-            id: id.to_string(),
-            name: name.to_string(),
-            listen_port: port,
-            private_key_b64: wg_key("interface").into(),
-            disabled: false,
-            mtu: Some(1420),
-        }
+    fn current(id: &str, name: &str, port: u16) -> Held<DesiredWireguardInterface> {
+        held(
+            id,
+            DesiredWireguardInterface {
+                name: name.to_string(),
+                listen_port: port,
+                private_key_b64: wg_key("interface").into(),
+                disabled: false,
+                mtu: Some(1420),
+            },
+        )
     }
 
     #[test]
@@ -614,7 +420,7 @@ mod wireguard_interfaces_tests {
         clamped[31] = 0x7F;
         d.private_key_b64 = encode_key(&[0xFF; 32]).into();
         let mut c = current("*1", "mesh-east", 51820);
-        c.private_key_b64 = encode_key(&clamped).into();
+        c.value.private_key_b64 = encode_key(&clamped).into();
         assert!(wireguard_interfaces(&[c], &[d]).is_empty());
     }
 
@@ -643,6 +449,7 @@ mod wireguard_interfaces_tests {
 #[cfg(test)]
 mod ip_addresses_tests {
     use super::*;
+    use crate::test_support::held;
 
     fn desired(address: &str, interface: &str) -> DesiredIpAddress {
         DesiredIpAddress {
@@ -652,13 +459,15 @@ mod ip_addresses_tests {
         }
     }
 
-    fn current(id: &str, address: &str, interface: &str) -> CurrentIpAddress {
-        CurrentIpAddress {
-            id: id.to_string(),
-            address: address.to_string(),
-            interface: interface.to_string(),
-            disabled: false,
-        }
+    fn current(id: &str, address: &str, interface: &str) -> Held<DesiredIpAddress> {
+        held(
+            id,
+            DesiredIpAddress {
+                address: address.to_string(),
+                interface: interface.to_string(),
+                disabled: false,
+            },
+        )
     }
 
     #[test]
@@ -681,7 +490,7 @@ mod ip_addresses_tests {
 #[cfg(test)]
 mod wireguard_peers_tests {
     use super::*;
-    use crate::test_support::wg_key;
+    use crate::test_support::{held, wg_key};
 
     fn desired(interface: &str, name: &str, endpoint: Option<&str>) -> DesiredWireguardPeer {
         DesiredWireguardPeer {
@@ -701,39 +510,45 @@ mod wireguard_peers_tests {
         let mut unkept = desired("mesh-north", "north", Some("192.0.2.5"));
         unkept.persistent_keepalive = None;
         let cur = vec![
-            CurrentWireguardPeer {
-                id: "*1".to_string(),
-                interface: "mesh-east".to_string(),
-                name: "east".to_string(),
-                public_key_b64: wg_key("old"),
-                allowed_address: "0.0.0.0/0,::/0".to_string(),
-                endpoint_address: None,
-                endpoint_port: None,
-                persistent_keepalive: None,
-                disabled: false,
-            },
-            CurrentWireguardPeer {
-                id: "*2".to_string(),
-                interface: "mesh-stale".to_string(),
-                name: "stale".to_string(),
-                public_key_b64: wg_key("stale"),
-                allowed_address: "0.0.0.0/0,::/0".to_string(),
-                endpoint_address: None,
-                endpoint_port: None,
-                persistent_keepalive: None,
-                disabled: false,
-            },
-            CurrentWireguardPeer {
-                id: "*3".to_string(),
-                interface: unkept.interface.clone(),
-                name: unkept.name.clone(),
-                public_key_b64: unkept.public_key_b64.clone(),
-                allowed_address: unkept.allowed_address.clone(),
-                endpoint_address: unkept.endpoint_address.clone(),
-                endpoint_port: unkept.endpoint_port,
-                persistent_keepalive: None,
-                disabled: false,
-            },
+            held(
+                "*1",
+                DesiredWireguardPeer {
+                    interface: "mesh-east".to_string(),
+                    name: "east".to_string(),
+                    public_key_b64: wg_key("old"),
+                    allowed_address: "0.0.0.0/0,::/0".to_string(),
+                    endpoint_address: None,
+                    endpoint_port: None,
+                    persistent_keepalive: None,
+                    disabled: false,
+                },
+            ),
+            held(
+                "*2",
+                DesiredWireguardPeer {
+                    interface: "mesh-stale".to_string(),
+                    name: "stale".to_string(),
+                    public_key_b64: wg_key("stale"),
+                    allowed_address: "0.0.0.0/0,::/0".to_string(),
+                    endpoint_address: None,
+                    endpoint_port: None,
+                    persistent_keepalive: None,
+                    disabled: false,
+                },
+            ),
+            held(
+                "*3",
+                DesiredWireguardPeer {
+                    interface: unkept.interface.clone(),
+                    name: unkept.name.clone(),
+                    public_key_b64: unkept.public_key_b64.clone(),
+                    allowed_address: unkept.allowed_address.clone(),
+                    endpoint_address: unkept.endpoint_address.clone(),
+                    endpoint_port: unkept.endpoint_port,
+                    persistent_keepalive: None,
+                    disabled: false,
+                },
+            ),
         ];
         let mut updated = desired("mesh-east", "east", None);
         updated.public_key_b64 = wg_key("new");
@@ -756,6 +571,7 @@ mod wireguard_peers_tests {
 #[cfg(test)]
 mod list_members_tests {
     use super::*;
+    use crate::test_support::held;
 
     #[test]
     fn footprint_check_includes_orphaned_raw_ids() {
@@ -766,11 +582,15 @@ mod list_members_tests {
 
     #[test]
     fn a_member_is_updated_by_its_id_only_when_disabled_differs() {
-        let member = |id: &str, interface: &str, disabled| CurrentListMember {
-            id: id.to_owned(),
-            list: "LAN".to_owned(),
-            interface: interface.to_owned(),
-            disabled,
+        let member = |id: &str, interface: &str, disabled| {
+            held(
+                id,
+                DesiredListMember {
+                    list: "LAN".to_owned(),
+                    interface: interface.to_owned(),
+                    disabled,
+                },
+            )
         };
         let desired = |interface: &str| DesiredListMember {
             list: "LAN".to_owned(),
@@ -792,6 +612,7 @@ mod list_members_tests {
 #[cfg(test)]
 mod ospf_interface_templates_tests {
     use super::*;
+    use crate::test_support::held;
 
     fn loopback_desired(interfaces: &str) -> DesiredOspfInterfaceTemplate {
         DesiredOspfInterfaceTemplate {
@@ -824,27 +645,29 @@ mod ospf_interface_templates_tests {
     fn current_peer(
         id: &str,
         interfaces: &str,
-        passive_raw: Option<&str>,
-    ) -> CurrentOspfInterfaceTemplate {
-        CurrentOspfInterfaceTemplate {
-            id: id.to_string(),
-            interfaces: interfaces.to_string(),
-            area: "backbone".to_string(),
-            type_: Some("ptp".to_string()),
-            cost: Some(10),
-            hello_interval: Some("10s".to_string()),
-            dead_interval: Some("40s".to_string()),
-            passive_raw: passive_raw.map(str::to_string),
-            use_bfd: false,
-            disabled: false,
-        }
+        passive: bool,
+    ) -> Held<DesiredOspfInterfaceTemplate> {
+        held(
+            id,
+            DesiredOspfInterfaceTemplate {
+                interfaces: interfaces.to_string(),
+                area: "backbone".to_string(),
+                type_: Some("ptp".to_string()),
+                cost: Some(10),
+                hello_interval: Some("10s".to_string()),
+                dead_interval: Some("40s".to_string()),
+                passive,
+                use_bfd: false,
+                disabled: false,
+            },
+        )
     }
 
     #[test]
     fn passive_is_unset_only_where_the_device_has_it_and_desired_does_not() {
         let cur = vec![
-            current_peer("*1", "mesh-a", Some("")),
-            current_peer("*2", "mesh-b", None),
+            current_peer("*1", "mesh-a", true),
+            current_peer("*2", "mesh-b", false),
         ];
         let mut b = peer_desired("mesh-b");
         b.cost = Some(20);
@@ -856,41 +679,45 @@ mod ospf_interface_templates_tests {
 
     #[test]
     fn routeros_default_values_for_unset_optional_fields_are_a_noop() {
-        let cur = vec![CurrentOspfInterfaceTemplate {
-            id: "*1".to_string(),
-            interfaces: "router-lo".to_string(),
-            area: "backbone".to_string(),
-            type_: Some("broadcast".to_string()),
-            cost: Some(1),
-            hello_interval: Some("10s".to_string()),
-            dead_interval: Some("40s".to_string()),
-            passive_raw: Some(String::new()),
-            use_bfd: false,
-            disabled: false,
-        }];
+        let cur = vec![held(
+            "*1",
+            DesiredOspfInterfaceTemplate {
+                interfaces: "router-lo".to_string(),
+                area: "backbone".to_string(),
+                type_: Some("broadcast".to_string()),
+                cost: Some(1),
+                hello_interval: Some("10s".to_string()),
+                dead_interval: Some("40s".to_string()),
+                passive: true,
+                use_bfd: false,
+                disabled: false,
+            },
+        )];
         let des = vec![loopback_desired("router-lo")];
         assert!(ospf_interface_templates(&cur, &des).is_empty());
 
         let mut not_passive = cur;
-        not_passive[0].passive_raw = None;
+        not_passive[0].value.passive = false;
         let plan = ospf_interface_templates(&not_passive, &des);
         assert_eq!(plan.update, vec![("*1".to_string(), des[0].clone())]);
     }
 
     #[test]
     fn turning_bfd_on_updates_the_template_rather_than_replacing_it() {
-        let mut cur = vec![CurrentOspfInterfaceTemplate {
-            id: "*1".to_string(),
-            interfaces: "mesh-east".to_string(),
-            area: "backbone".to_string(),
-            type_: Some("ptp".to_string()),
-            cost: Some(10),
-            hello_interval: Some("10s".to_string()),
-            dead_interval: Some("40s".to_string()),
-            passive_raw: None,
-            use_bfd: false,
-            disabled: false,
-        }];
+        let mut cur = vec![held(
+            "*1",
+            DesiredOspfInterfaceTemplate {
+                interfaces: "mesh-east".to_string(),
+                area: "backbone".to_string(),
+                type_: Some("ptp".to_string()),
+                cost: Some(10),
+                hello_interval: Some("10s".to_string()),
+                dead_interval: Some("40s".to_string()),
+                passive: false,
+                use_bfd: false,
+                disabled: false,
+            },
+        )];
         let mut des = peer_desired("mesh-east");
         des.use_bfd = true;
 
@@ -898,7 +725,7 @@ mod ospf_interface_templates_tests {
         assert_eq!(plan.update.len(), 1);
         assert!(plan.add.is_empty() && plan.remove.is_empty());
 
-        cur[0].use_bfd = true;
+        cur[0].value.use_bfd = true;
         assert!(ospf_interface_templates(&cur, &[des]).is_empty());
     }
 }
@@ -906,6 +733,7 @@ mod ospf_interface_templates_tests {
 #[cfg(test)]
 mod bgp_networks_tests {
     use super::*;
+    use crate::test_support::held;
 
     fn desired(address: &str) -> DesiredAddressListEntry {
         DesiredAddressListEntry {
@@ -915,13 +743,15 @@ mod bgp_networks_tests {
         }
     }
 
-    fn current(id: &str, address: &str) -> CurrentAddressListEntry {
-        CurrentAddressListEntry {
-            id: id.to_string(),
-            list: "bgp-networks".to_string(),
-            address: address.to_string(),
-            disabled: false,
-        }
+    fn current(id: &str, address: &str) -> Held<DesiredAddressListEntry> {
+        held(
+            id,
+            DesiredAddressListEntry {
+                list: "bgp-networks".to_string(),
+                address: address.to_string(),
+                disabled: false,
+            },
+        )
     }
 
     #[test]
@@ -941,6 +771,7 @@ mod bgp_networks_tests {
 #[cfg(test)]
 mod bgp_connections_tests {
     use super::*;
+    use crate::test_support::held;
 
     fn desired(name: &str, remote: Ipv6Addr) -> DesiredBgpConnection {
         DesiredBgpConnection {
@@ -956,19 +787,21 @@ mod bgp_connections_tests {
         }
     }
 
-    fn current(id: &str, name: &str, remote: Ipv6Addr) -> CurrentBgpConnection {
-        CurrentBgpConnection {
-            id: id.to_string(),
-            name: name.to_string(),
-            instance: "default".to_string(),
-            local_address: "3fff::1".parse().unwrap(),
-            local_role: "ibgp".to_string(),
-            remote_address: remote,
-            multihop: true,
-            afi: "ip".to_string(),
-            output_network: "bgp-networks".to_string(),
-            disabled: false,
-        }
+    fn current(id: &str, name: &str, remote: Ipv6Addr) -> Held<DesiredBgpConnection> {
+        held(
+            id,
+            DesiredBgpConnection {
+                name: name.to_string(),
+                instance: "default".to_string(),
+                local_address: "3fff::1".parse().unwrap(),
+                local_role: "ibgp".to_string(),
+                remote_address: remote,
+                multihop: true,
+                afi: "ip".to_string(),
+                output_network: "bgp-networks".to_string(),
+                disabled: false,
+            },
+        )
     }
 
     #[test]
@@ -991,6 +824,7 @@ mod bgp_connections_tests {
 #[cfg(test)]
 mod ipv6_addresses_tests {
     use super::*;
+    use crate::test_support::held;
 
     fn is_link_local(address: &str) -> bool {
         let host = address.split_once('/').map_or(address, |(host, _)| host);
@@ -1009,15 +843,17 @@ mod ipv6_addresses_tests {
         }
     }
 
-    fn current(id: &str, address: &str, interface: &str) -> CurrentIpv6Address {
-        CurrentIpv6Address {
-            id: id.to_string(),
-            address: address.to_string(),
-            interface: interface.to_string(),
-            advertise: false,
-            auto_link_local: !is_link_local(address),
-            disabled: false,
-        }
+    fn current(id: &str, address: &str, interface: &str) -> Held<DesiredIpv6Address> {
+        held(
+            id,
+            DesiredIpv6Address {
+                address: address.to_string(),
+                interface: interface.to_string(),
+                advertise: false,
+                auto_link_local: Some(!is_link_local(address)),
+                disabled: false,
+            },
+        )
     }
 
     #[test]
@@ -1026,7 +862,7 @@ mod ipv6_addresses_tests {
         let mut advertised = desired("3fff::1/128", "router-lo");
         advertised.advertise = true;
         let mut auto_link_local = current("*1", "fe80::ff/64", "mesh-2");
-        auto_link_local.auto_link_local = true;
+        auto_link_local.value.auto_link_local = Some(true);
         let cases = [
             (loopback.clone(), advertised.clone(), Some(advertised)),
             (
@@ -1049,6 +885,7 @@ mod ipv6_addresses_tests {
 #[cfg(test)]
 mod bfd_configuration_tests {
     use super::*;
+    use crate::test_support::held;
 
     fn desired(interfaces: &str) -> DesiredBfdConfiguration {
         DesiredBfdConfiguration {
@@ -1059,14 +896,16 @@ mod bfd_configuration_tests {
         }
     }
 
-    fn current(id: &str, interfaces: &str, min_rx: &str) -> CurrentBfdConfiguration {
-        CurrentBfdConfiguration {
-            id: id.to_string(),
-            interfaces: interfaces.to_string(),
-            min_rx: Some(min_rx.to_string()),
-            min_tx: Some("300ms".to_string()),
-            multiplier: Some(5),
-        }
+    fn current(id: &str, interfaces: &str, min_rx: &str) -> Held<DesiredBfdConfiguration> {
+        held(
+            id,
+            DesiredBfdConfiguration {
+                interfaces: interfaces.to_string(),
+                min_rx: min_rx.to_string(),
+                min_tx: "300ms".to_string(),
+                multiplier: 5,
+            },
+        )
     }
 
     #[test]

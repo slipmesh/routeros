@@ -222,7 +222,7 @@ pub fn desired_state(
     // - the node's three announcement sources. Own loopback /32 is always announced on top,
     // independent of these fields - every mesh node's own loopback must stay reachable via RFC 8950
     // regardless of what it declares as "directly connected".
-    let mut bgp_network_addrs: BTreeSet<String> = BTreeSet::new();
+    let mut bgp_network_addrs: BTreeSet<Ipv4Net> = BTreeSet::new();
     for (iface, prefix) in physically_connected {
         let direct = router
             .direct_interfaces
@@ -230,19 +230,20 @@ pub fn desired_state(
             .any(|pattern| pattern.matches(iface));
         let learned = router.learn.iter().any(|range| range.0.contains(prefix));
         if direct || learned {
-            bgp_network_addrs.insert(prefix.to_string());
+            bgp_network_addrs.insert(*prefix);
         }
     }
     for entry in &router.announce {
-        bgp_network_addrs.insert(entry.net.0.to_string());
+        bgp_network_addrs.insert(entry.net.0);
     }
-    bgp_network_addrs.insert(format!("{own_loopback}/32"));
+    bgp_network_addrs.insert(own_loopback.into());
     // RouterOS's `ip firewall address-list` echoes a host-only entry back without its `/32`
     // suffix (a written "198.51.100.1/32" reads back as "198.51.100.1") - strip it
     // here so a /32 entry compares like with like instead of the diff perpetually
     // re-adding/removing the exact same entry.
     let bgp_networks = bgp_network_addrs
         .into_iter()
+        .map(|prefix| prefix.to_string())
         .map(|address| DesiredAddressListEntry {
             list: BGP_NETWORKS_LIST.to_string(),
             address: address

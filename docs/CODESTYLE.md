@@ -48,10 +48,9 @@
   `config::desired_state`'s checks run after the first read from the device and before any write.
   An error stops the run; tables already applied by then stay applied, since each table is written
   as it is reached.
-- A new error names what it is about - the file, the variable, the node, the table row; errors
-  from the device today name at most the row's id, never the table. Most are built with `anyhow!`/`ensure!`, a source
-  error added as text (`map_err(|e| anyhow!("…: {e}"))`); some add it as a cause with
-  `.context(...)`.
+- A new error names what it is about - the file, the variable, the node, the table row; an error
+  from the device names its table. Most are built with `anyhow!`/`ensure!`, a source error added as
+  text (`map_err(|e| anyhow!("…: {e}"))`); some add it as a cause with `.context(...)`.
 - Two things are skipped without stopping the run: a value read back from the device that is
   missing or does not parse falls back to its default in a few places, and `mikrotik` skips a
   physically-connected address it cannot parse, with a warning.

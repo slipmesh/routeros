@@ -9,6 +9,7 @@ use crate::diff::{
     DesiredOspfArea, DesiredOspfInstance, DesiredOspfInterfaceTemplate, DesiredWireguardInterface,
     DesiredWireguardPeer, HasId, Plan,
 };
+use anyhow::Context;
 use mikrotik_rs::proto::command::Cmd;
 use mikrotik_rs::{CommandBuilder, Event, MikrotikDevice};
 use sliplib_config::router::ROUTER_LOOPBACK;
@@ -115,12 +116,9 @@ async fn execute(device: &MikrotikDevice, cmd: CommandBuilder<Cmd>) -> anyhow::R
     Ok(rows)
 }
 
-async fn print(device: &MikrotikDevice, path: &str) -> anyhow::Result<Vec<Row>> {
-    execute(
-        device,
-        CommandBuilder::new().command(&format!("{path}/print")),
-    )
-    .await
+async fn print<T: Table>(device: &MikrotikDevice) -> anyhow::Result<Vec<Row>> {
+    let command = CommandBuilder::new().command(&format!("{}/print", T::PATH));
+    execute(device, command).await.context(T::NAME)
 }
 
 pub(crate) trait Table {
@@ -190,9 +188,11 @@ pub(crate) fn commands<T: Table>(plan: &Plan<T::Desired>) -> Vec<Command> {
     removals.chain(adds).chain(updates).collect()
 }
 
-pub async fn send(device: &MikrotikDevice, path: &str, commands: &[Command]) -> anyhow::Result<()> {
+pub async fn send<T: Table>(device: &MikrotikDevice, commands: &[Command]) -> anyhow::Result<()> {
     for command in commands {
-        execute(device, command.build(path)).await?;
+        execute(device, command.build(T::PATH))
+            .await
+            .context(T::NAME)?;
     }
     Ok(())
 }
@@ -201,7 +201,7 @@ pub async fn read<T: Keyed>(
     device: &MikrotikDevice,
     ours: &[String],
 ) -> anyhow::Result<Vec<T::Current>> {
-    footprint::<T>(&print(device, T::PATH).await?, ours)
+    footprint::<T>(&print::<T>(device).await?, ours)
 }
 
 /// A row that does not parse is kept, to be refused.
@@ -210,7 +210,7 @@ pub(crate) fn footprint<T: Keyed>(
     ours: &[String],
 ) -> anyhow::Result<Vec<T::Current>> {
     rows.iter()
-        .map(T::parse)
+        .map(|row| T::parse(row).context(T::NAME))
         .filter(|row| row.as_ref().map_or(true, |c| T::is_ours(c, ours)))
         .collect()
 }
@@ -219,13 +219,13 @@ pub async fn read_singleton<T: Singleton>(
     device: &MikrotikDevice,
     name: &str,
 ) -> anyhow::Result<Option<(String, T::Desired)>> {
-    let rows = print(device, T::PATH).await?;
-    Ok(by_name(&rows, name)?.map(|(id, row)| (id, T::parse(row))))
+    let rows = print::<T>(device).await?;
+    Ok(by_name::<T>(&rows, name)?.map(|(id, row)| (id, T::parse(row))))
 }
 
-fn by_name<'r>(rows: &'r [Row], name: &str) -> anyhow::Result<Option<(String, &'r Row)>> {
+fn by_name<'r, T: Table>(rows: &'r [Row], name: &str) -> anyhow::Result<Option<(String, &'r Row)>> {
     for row in rows {
-        let id = get_id(row)?;
+        let id = get_id(row).context(T::NAME)?;
         if get(row, "name") == Some(name) {
             return Ok(Some((id, row)));
         }
@@ -390,13 +390,13 @@ impl Keyed for IpAddresses {
 pub async fn read_physically_connected_prefixes(
     device: &MikrotikDevice,
 ) -> anyhow::Result<Vec<(String, Ipv4Net)>> {
-    physically_connected(&print(device, IpAddresses::PATH).await?)
+    physically_connected(&print::<IpAddresses>(device).await?)
 }
 
 fn physically_connected(rows: &[Row]) -> anyhow::Result<Vec<(String, Ipv4Net)>> {
     let mut prefixes = Vec::new();
     for row in rows {
-        let a = IpAddresses::parse(row)?;
+        let a = IpAddresses::parse(row).context(IpAddresses::NAME)?;
         // Every address is a candidate but an orphaned raw id's and the loopback's.
         if crate::diff::is_raw_orphan_id(&a.interface) || a.interface == ROUTER_LOOPBACK {
             continue;
@@ -563,6 +563,7 @@ impl Table for OspfInstance {
             ("version", d.version.to_string()),
             ("router-id", d.router_id.to_string()),
             ("redistribute", redistribute.to_owned()),
+            ("disabled", yes_no(d.disabled)),
         ]
     }
 }
@@ -591,15 +592,17 @@ impl Table for OspfArea {
     const NAME: &'static str = "routing ospf area";
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
-        vec![
-            ("name", d.name.clone()),
-            ("area-id", d.area_id.clone()),
-            ("instance", d.instance.clone()),
-        ]
+        let mut attributes = vec![("name", d.name.clone())];
+        attributes.extend(Self::set_attributes(d));
+        attributes
     }
 
     fn set_attributes(d: &Self::Desired) -> Attributes {
-        vec![("instance", d.instance.clone())]
+        vec![
+            ("area-id", d.area_id.clone()),
+            ("instance", d.instance.clone()),
+            ("disabled", yes_no(d.disabled)),
+        ]
     }
 }
 
@@ -764,18 +767,17 @@ impl Table for BgpInstance {
     const NAME: &'static str = "routing bgp instance";
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
-        vec![
-            ("name", d.name.clone()),
-            ("as", d.as_number.to_string()),
-            ("router-id", d.router_id.to_string()),
-            ("routing-table", d.routing_table.clone()),
-        ]
+        let mut attributes = vec![("name", d.name.clone())];
+        attributes.extend(Self::set_attributes(d));
+        attributes
     }
 
     fn set_attributes(d: &Self::Desired) -> Attributes {
         vec![
             ("as", d.as_number.to_string()),
             ("router-id", d.router_id.to_string()),
+            ("routing-table", d.routing_table.clone()),
+            ("disabled", yes_no(d.disabled)),
         ]
     }
 }
@@ -1128,6 +1130,16 @@ mod tests {
     }
 
     #[test]
+    fn an_error_in_a_row_names_the_table_it_came_from() {
+        let unparsed = [row(&[])];
+        let keyed = footprint::<BgpNetworks>(&unparsed, &[]).unwrap_err();
+        let singleton = by_name::<OspfArea>(&unparsed, "backbone").unwrap_err();
+        for (error, table) in [(keyed, BgpNetworks::NAME), (singleton, OspfArea::NAME)] {
+            assert!(format!("{error:#}").contains(table), "{error:#}");
+        }
+    }
+
+    #[test]
     fn the_physically_connected_subnets_are_every_address_but_the_loopback_and_an_orphan() {
         let rows: Vec<Row> = [
             ("ether1", "203.0.113.1/27"),
@@ -1270,19 +1282,76 @@ mod tests {
         assert!(read_whole::<BgpConnections>(&[("name", "ether1")]));
     }
 
+    /// What a row holding only its `name` reads back as once the update is applied to it.
+    fn updated<T: Singleton>(name: &str, desired: &T::Desired) -> T::Desired {
+        let mut updated = row(&[("name", name)]);
+        for (key, value) in T::set_attributes(desired) {
+            let read_back = match value.as_str() {
+                "yes" => "true".to_owned(),
+                "no" => "false".to_owned(),
+                _ => value,
+            };
+            updated.insert(key.to_owned(), Some(read_back));
+        }
+        T::parse(&updated)
+    }
+
+    #[test]
+    fn an_updated_singleton_reads_back_as_desired() {
+        let name = || "own".to_owned();
+        let router_id = Ipv4Addr::new(198, 51, 100, 1);
+        let bridge = DesiredBridge {
+            name: name(),
+            disabled: true,
+        };
+        assert_eq!(updated::<LoopbackBridge>("own", &bridge), bridge);
+        let ospf_instance = DesiredOspfInstance {
+            name: name(),
+            version: 2,
+            router_id,
+            redistribute_connected: true,
+            disabled: true,
+        };
+        assert_eq!(
+            updated::<OspfInstance>("own", &ospf_instance),
+            ospf_instance
+        );
+        let area = DesiredOspfArea {
+            name: name(),
+            area_id: "0.0.0.1".to_owned(),
+            instance: "other".to_owned(),
+            disabled: true,
+        };
+        assert_eq!(updated::<OspfArea>("own", &area), area);
+        let bgp_instance = DesiredBgpInstance {
+            name: name(),
+            as_number: 64496,
+            router_id,
+            routing_table: "main".to_owned(),
+            disabled: true,
+        };
+        assert_eq!(updated::<BgpInstance>("own", &bgp_instance), bgp_instance);
+    }
+
     #[test]
     fn a_singleton_is_the_row_of_its_name_and_every_row_before_it_has_an_id() {
         let rows = [
             row(&[(".id", "*1"), ("name", "other")]),
             row(&[(".id", "*2"), ("name", "router-lo")]),
         ];
-        let (id, found) = by_name(&rows, "router-lo").unwrap().unwrap();
+        let (id, found) = by_name::<LoopbackBridge>(&rows, "router-lo")
+            .unwrap()
+            .unwrap();
         assert_eq!((id.as_str(), get(found, "name")), ("*2", Some("router-lo")));
-        assert!(by_name(&rows, "absent").unwrap().is_none());
+        assert!(
+            by_name::<LoopbackBridge>(&rows, "absent")
+                .unwrap()
+                .is_none()
+        );
         let before_without_id = [
             row(&[("name", "other")]),
             row(&[(".id", "*2"), ("name", "router-lo")]),
         ];
-        assert!(by_name(&before_without_id, "router-lo").is_err());
+        assert!(by_name::<LoopbackBridge>(&before_without_id, "router-lo").is_err());
     }
 }

@@ -38,6 +38,8 @@ Requires:
 
 - Network access to the device's API-SSL port, with a TLS certificate the host's own trust store
   validates.
+- An interface list `LAN` on the device. Every mesh interface becomes a member of it; the tool does
+  not create the list.
 
 ## What it converges
 

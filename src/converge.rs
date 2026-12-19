@@ -94,7 +94,7 @@ async fn write<T: Keyed>(
     apply: bool,
 ) -> anyhow::Result<()> {
     if apply {
-        mikrotik::send(device, T::PATH, &T::commands(current, plan)).await?;
+        mikrotik::send::<T>(device, &T::commands(current, plan)).await?;
     }
     Ok(())
 }
@@ -122,7 +122,7 @@ async fn singleton_step<T: Singleton>(
     let plan = diff::singleton(current.as_ref(), desired);
     report.record_changes(T::NAME, &plan);
     if apply {
-        mikrotik::send(device, T::PATH, &mikrotik::commands::<T>(&plan)).await?;
+        mikrotik::send::<T>(device, &mikrotik::commands::<T>(&plan)).await?;
     }
     Ok(())
 }

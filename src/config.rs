@@ -211,7 +211,7 @@ pub fn desired_state(
                 interfaces: (*name).to_string(),
                 min_rx: format!("{}ms", bfd.min_rx_ms),
                 min_tx: format!("{}ms", bfd.min_tx_ms),
-                multiplier: u16::from(bfd.multiplier),
+                multiplier: u16::from(bfd.multiplier.get()),
             })
             .collect(),
         None => Vec::new(),
@@ -297,7 +297,7 @@ pub fn desired_state(
         bgp_networks,
         bgp_instance: DesiredBgpInstance {
             name: BGP_INSTANCE.to_string(),
-            as_number: router.bgp_as,
+            as_number: router.bgp_as.get(),
             router_id: own_loopback,
             routing_table: "main".to_string(),
             disabled: false,
@@ -327,7 +327,7 @@ mod tests {
                 loopback_addresses: sliplib_yaml::from_str(r#"["198.51.100.1/32", "3fff::1/128"]"#)
                     .unwrap(),
             },
-            bgp_as: 64496,
+            bgp_as: 64496.try_into().unwrap(),
             router_loopback_addresses: sliplib_yaml::from_str(
                 r#"["198.51.100.1/32", "3fff::1/128"]"#,
             )
@@ -386,9 +386,9 @@ mod tests {
         router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
 
         router.bfd = Some(sliplib_config::router::BfdSettings {
-            min_rx_ms: 500,
-            min_tx_ms: 300,
-            multiplier: 5,
+            min_rx_ms: 500.try_into().unwrap(),
+            min_tx_ms: 300.try_into().unwrap(),
+            multiplier: 5.try_into().unwrap(),
         });
         let on = desired_state(&awg, &router, &[]).unwrap();
         assert_eq!(on.bfd_configurations.len(), 1);

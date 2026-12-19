@@ -34,9 +34,8 @@ fn get_id(row: &Row) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("row is missing its own .id"))
 }
 
-/// RouterOS sends some set flags as an empty string.
 fn get_bool_flag(row: &Row, key: &str) -> bool {
-    matches!(get(row, key), Some("" | "true"))
+    get(row, key) == Some("true")
 }
 
 fn get_opt_u16(row: &Row, key: &str) -> anyhow::Result<Option<u16>> {

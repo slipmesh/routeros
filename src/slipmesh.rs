@@ -2,7 +2,6 @@
 //! computed and checked by `sliplib-mesh`. The files are read as plain text; decrypting them is the
 //! caller's.
 
-use anyhow::Context;
 use sliplib_config::v2::{File, Platform};
 use sliplib_mesh::Mesh;
 use sliplib_mesh::render::{NodeConfigs, node_configs};
@@ -11,7 +10,7 @@ use std::path::PathBuf;
 
 /// `routeros` has no settings.
 fn no_settings(files: &File) -> anyhow::Result<()> {
-    let Some(document) = files.platform(Platform::Routeros) else {
+    let Some(document) = files.platform(Platform::RouterOS) else {
         return Ok(());
     };
     let body: Mapping = document.read()?;
@@ -30,17 +29,9 @@ fn no_settings(files: &File) -> anyhow::Result<()> {
 /// file once; one about the node or a secret its configs need names the node or link.
 pub fn read_node(inputs: &[PathBuf], node: &str) -> anyhow::Result<NodeConfigs> {
     let files = File::open(inputs)?;
-    // A refusal of the document names its file.
     no_settings(&files)?;
-    // About the network as a whole, naming no document.
-    let network = Mesh::of(&files).with_context(|| {
-        let shown: Vec<String> = inputs
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        format!("reading {}", shown.join(", "))
-    })?;
-    network.node_on(node, Platform::Routeros)?;
+    let network = Mesh::of(&files)?;
+    network.node_on(node, Platform::RouterOS)?;
     Ok(node_configs(&network, node)?)
 }
 
@@ -165,7 +156,7 @@ nodes:
         let err = format!("{:#}", read_node(&[file.path()], "router1").err().unwrap());
         let path = file.path().display().to_string();
         assert!(
-            err.starts_with(&format!("reading {path}: ")) && err.matches(&path).count() == 1,
+            err.contains("interface_prefix") && err.matches(&path).count() == 1,
             "{err}"
         );
     }

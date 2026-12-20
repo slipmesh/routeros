@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.0-rc.0+sm.2] - 2026-12-20
+
+### Build system 🛠️
+
+- Update sliplib to v0.39.0 (main) (#125)
+- Update sliplib to v0.40.0 (#130)
+- Update sliplib to v0.41.0 (#133)
+
+### Changed 🔧
+
+- Pick the OSPF interfaces with a filter (#128)
+- Hold each table's rows in the type they are compared with (#132)
+
+### Fixed 🐛
+
+- Send every compared field of the OSPF and BGP instances and the area (#131)
+
 ## [1.15.0-rc.0+sm.1] - 2026-12-16
 
 ### Added ✨

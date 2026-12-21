@@ -3,10 +3,7 @@ name = "routeros"
 version = "1.15.0-rc.0+sm.2"
 edition = "2024"
 authors = ["slipmesh"]
-# AGPL-3.0-only, unlike every other repository in this organization: this binary depends on
-# mikrotik-rs, whose whole workspace (mikrotik-rs/mikrotik-proto/mikrotik-tokio) is AGPL-3.0-only
-# - any binary linking it must itself be AGPL-3.0-compatible.
-license = "AGPL-3.0-only"
+license = "MIT OR Apache-2.0"
 description = "One-shot CLI tool that converges a MikroTik RouterOS device to the desired state sliplib-mesh computes for it from the files of slipmesh.yaml"
 repository = "https://github.com/slipmesh/routeros"
 # Installed from a release or by git tag, never from crates.io.

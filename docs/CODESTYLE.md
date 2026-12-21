@@ -7,7 +7,7 @@
 - `cargo clippy --all-targets --all-features -- -D warnings` with [`clippy.toml`](../clippy.toml);
   the shared CI workflow runs it with `-D warnings`, so a warning fails CI.
 - `cargo deny --locked check licenses bans sources` against [`deny.toml`](../deny.toml): the binary
-  is AGPL-3.0-only, so every dependency's licence has to be one that can ship under it.
+  is MIT OR Apache-2.0, so every dependency's licence has to be one that can ship under both.
 - Markdown follows [`.markdownlint-cli2.jsonc`](../.markdownlint-cli2.jsonc).
 
 ## Layout

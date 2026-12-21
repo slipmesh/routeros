@@ -1,4 +1,5 @@
-# This crate is AGPL-3.0-only, as mikrotik-rs is: every license below can ship under it.
+# A starting point for a crate licensed MIT OR Apache-2.0: every license below can ship
+# under both. A crate under another license states its own list in its own copy.
 
 [graph]
 # Every feature, so a dependency only a feature pulls in is still checked.
@@ -15,7 +16,6 @@ allow = [
   "Unicode-3.0",
   "Zlib",
   "CDLA-Permissive-2.0",
-  "AGPL-3.0-only",
 ]
 confidence-threshold = 0.93
 

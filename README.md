@@ -59,10 +59,10 @@ device are touched row by row.
 
 ## License
 
-AGPL-3.0-only - see [`LICENSE`](./LICENSE), because [`mikrotik-rs`](https://github.com/ferrohd/mikrotik-rs)
-is. Each release carries the licenses and notices of what is linked into the binary, rendered by
-[cargo-about](https://embarkstudios.github.io/cargo-about/) from [`about.toml`](about.toml) and
-[`about.hbs`](about.hbs).
+MIT or Apache-2.0, at your option - see [`LICENSE-MIT`](./LICENSE-MIT) and
+[`LICENSE-APACHE`](./LICENSE-APACHE). Each release carries the licenses and notices of what is
+linked into the binary, rendered by [cargo-about](https://embarkstudios.github.io/cargo-about/) from
+[`about.toml`](about.toml) and [`about.hbs`](about.hbs).
 
 ## Development
 

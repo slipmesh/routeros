@@ -205,7 +205,8 @@ mod tests {
         let interface = DesiredWireguardInterface {
             name: "mesh-gone".to_owned(),
             listen_port: 51820,
-            private_key_b64: wg_key("own").into(),
+            public_key_b64: wg_key("own"),
+            private_key: None,
             disabled: false,
             mtu: None,
         };

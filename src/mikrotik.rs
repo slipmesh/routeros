@@ -121,11 +121,10 @@ fn rows(printed: &str) -> anyhow::Result<Vec<Row>> {
 
 /// `:serialize` would drop a duration's milliseconds, which `:tostr` keeps, and would read a
 /// string of digits as a number without `json.no-string-conversion`.
-fn print_command(path: &str, sensitive: bool) -> String {
-    let sensitive = if sensitive { " show-sensitive" } else { "" };
+fn print_command(path: &str) -> String {
     format!(
         ":local rows ({{}}); \
-         :foreach row in=[{path}/print detail{sensitive} as-value] do={{ \
+         :foreach row in=[{path}/print detail as-value] do={{ \
          :local r ({{}}); \
          :foreach k,v in=$row do={{ \
          :if ([:typeof $v] = \"time\") do={{ :set ($r->$k) [:tostr $v] }} else={{ :set ($r->$k) $v }} \
@@ -138,7 +137,7 @@ fn print_command(path: &str, sensitive: bool) -> String {
 
 fn print<T: Table>(device: &Ssh) -> anyhow::Result<Vec<Row>> {
     let printed = device
-        .run(Some(&print_command(T::PATH, T::SENSITIVE)), "")
+        .run(Some(&print_command(T::PATH)), "")
         .context(T::NAME)?;
     rows(&printed).context(T::NAME)
 }
@@ -147,8 +146,6 @@ pub(crate) trait Table {
     type Desired: Clone + Debug;
     const PATH: &'static str;
     const NAME: &'static str;
-    /// Its rows hold a secret, which `print` shows only when asked to.
-    const SENSITIVE: bool = false;
     fn add_attributes(desired: &Self::Desired) -> Attributes;
     fn set_attributes(desired: &Self::Desired) -> Attributes {
         Self::add_attributes(desired)
@@ -244,6 +241,7 @@ pub fn send<T: Table>(device: &Ssh, commands: &[Command]) -> anyhow::Result<()> 
     }
     let lines: Vec<String> = commands.iter().map(|c| c.line(T::PATH)).collect();
     // Without a command the device runs its input, which keeps a private key off the command line.
+    // Before 7.21 it never ends the session at the end of that input.
     device.run(None, &script(&lines)).context(T::NAME)?;
     Ok(())
 }
@@ -299,10 +297,10 @@ impl Table for WireguardInterfaces {
     type Desired = DesiredWireguardInterface;
     const PATH: &'static str = "/interface/wireguard";
     const NAME: &'static str = "interface wireguard";
-    const SENSITIVE: bool = true;
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         let mut attributes = vec![("name", Some(d.name.clone()))];
+        attributes.extend(private_key(d));
         attributes.extend(Self::set_attributes(d));
         attributes
     }
@@ -310,7 +308,6 @@ impl Table for WireguardInterfaces {
     fn set_attributes(d: &Self::Desired) -> Attributes {
         let mut attributes = vec![
             ("listen-port", Some(d.listen_port.to_string())),
-            ("private-key", Some(d.private_key_b64.expose().to_owned())),
             ("disabled", yes_no(d.disabled)),
         ];
         attributes.extend(d.mtu.map(|mtu| ("mtu", Some(mtu.to_string()))));
@@ -325,7 +322,8 @@ impl Keyed for WireguardInterfaces {
             listen_port: get_required(row, "listen-port", id)?
                 .parse()
                 .map_err(|e| anyhow::anyhow!("listen-port is not a u16: {e}"))?,
-            private_key_b64: get(row, "private-key").unwrap_or_default().into(),
+            public_key_b64: get(row, "public-key").unwrap_or_default().to_owned(),
+            private_key: None,
             disabled: get_bool_flag(row, "disabled"),
             mtu: get(row, "mtu")
                 .map(|mtu| mtu.parse())
@@ -341,6 +339,37 @@ impl Keyed for WireguardInterfaces {
     fn plan(current: &[Held<Self::Desired>], desired: &[Self::Desired]) -> Plan<Self::Desired> {
         diff::wireguard_interfaces(current, desired)
     }
+
+    /// The private key goes only where the device holds another one: it is a secret on the wire.
+    fn commands(current: &[Held<Self::Desired>], plan: &Plan<Self::Desired>) -> Vec<Command> {
+        let rekeyed = |id: &String, d: &Self::Desired| {
+            current
+                .iter()
+                .find(|c| &c.id == id)
+                .is_none_or(|c| c.value.public_key_b64 != d.public_key_b64)
+        };
+        let unchanged = Plan {
+            update: vec![],
+            ..plan.clone()
+        };
+        let updates = plan.update.iter().map(|(id, d)| {
+            let mut attributes = Self::set_attributes(d);
+            if rekeyed(id, d) {
+                attributes.extend(private_key(d));
+            }
+            Command::Set(id.clone(), attributes)
+        });
+        commands::<Self>(&unchanged)
+            .into_iter()
+            .chain(updates)
+            .collect()
+    }
+}
+
+fn private_key(d: &DesiredWireguardInterface) -> Option<(&'static str, Option<String>)> {
+    d.private_key
+        .as_ref()
+        .map(|key| ("private-key", Some(key.expose().to_owned())))
 }
 
 pub(crate) struct WireguardPeers;
@@ -893,6 +922,7 @@ impl Keyed for BgpConnections {
 mod tests {
     use super::*;
     use crate::test_support::{held, wg_key};
+    use sliplib_secrets::wireguard::PrivateKey;
 
     fn row(pairs: &[(&str, &str)]) -> Row {
         pairs
@@ -967,17 +997,14 @@ mod tests {
     }
 
     #[test]
-    fn a_print_shows_secrets_only_where_asked_and_keeps_a_durations_milliseconds() {
-        for sensitive in [false, true] {
-            let command = print_command("/routing/bfd/configuration", sensitive);
-            assert!(
-                command.contains("[/routing/bfd/configuration/print detail")
-                    && command.contains(":tostr")
-                    && command.contains("options=json.no-string-conversion"),
-                "{command}"
-            );
-            assert_eq!(command.contains("show-sensitive"), sensitive, "{command}");
-        }
+    fn a_print_asks_for_no_secret_and_keeps_a_durations_milliseconds() {
+        let command = print_command("/routing/bfd/configuration");
+        assert!(
+            command.contains("[/routing/bfd/configuration/print detail as-value]")
+                && command.contains(":tostr")
+                && command.contains("options=json.no-string-conversion"),
+            "{command}"
+        );
     }
 
     #[test]
@@ -1020,12 +1047,16 @@ mod tests {
             (".id", "*1"),
             ("name", "mesh-east"),
             ("listen-port", "51820"),
-            ("private-key", "abc="),
+            ("private-key", "*****"),
+            ("public-key", "abc="),
         ]);
         let iface = WireguardInterfaces::parse(&r, "*1").unwrap();
         assert_eq!(iface.name, "mesh-east");
         assert_eq!(iface.listen_port, 51820);
-        assert_eq!(iface.private_key_b64.expose(), "abc=");
+        assert_eq!(
+            (iface.public_key_b64.as_str(), iface.private_key),
+            ("abc=", None)
+        );
         assert!(!iface.disabled);
         assert_eq!(iface.mtu, None);
 
@@ -1034,6 +1065,57 @@ mod tests {
             WireguardInterfaces::parse(&r, "*1").unwrap().mtu,
             Some(1420)
         );
+    }
+
+    #[test]
+    fn a_device_that_hides_the_private_key_is_compared_by_its_public_key() {
+        let key = PrivateKey::from(wg_key("own").as_str());
+        let desired =
+            crate::config::desired_wireguard_interface("mesh-east", 51820, &key, None).unwrap();
+        let shown = row(&[
+            (".id", "*1"),
+            ("name", "mesh-east"),
+            ("listen-port", "51820"),
+            ("private-key", "*****"),
+            ("public-key", &key.public_key().unwrap()),
+        ]);
+        let held = footprint::<WireguardInterfaces>(std::slice::from_ref(&shown), &[]).unwrap();
+        assert!(diff::wireguard_interfaces(&held, std::slice::from_ref(&desired)).is_empty());
+
+        let mut rekeyed = shown;
+        rekeyed.insert("public-key".to_owned(), wg_key("other"));
+        let held = footprint::<WireguardInterfaces>(&[rekeyed], &[]).unwrap();
+        assert_eq!(
+            diff::wireguard_interfaces(&held, &[desired]).update.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_update_writes_the_private_key_only_where_the_public_key_differs() {
+        let key = PrivateKey::from(wg_key("own").as_str());
+        let desired =
+            crate::config::desired_wireguard_interface("mesh-east", 51821, &key, None).unwrap();
+        let mut on_device = desired.clone();
+        on_device.listen_port = 51820;
+        on_device.private_key = None;
+        let sets_key = |public_key: String| {
+            let mut held = on_device.clone();
+            held.public_key_b64 = public_key;
+            let plan = Plan {
+                add: vec![],
+                update: vec![("*1".to_owned(), desired.clone())],
+                remove: vec![],
+            };
+            let commands =
+                WireguardInterfaces::commands(&[crate::test_support::held("*1", held)], &plan);
+            let [Command::Set(_, attributes)] = &commands[..] else {
+                panic!("one set");
+            };
+            attributes.iter().any(|(k, _)| *k == "private-key")
+        };
+        assert!(!sets_key(desired.public_key_b64.clone()));
+        assert!(sets_key(wg_key("other")));
     }
 
     #[test]

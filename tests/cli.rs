@@ -21,7 +21,7 @@ fn network() -> Written {
     written(&network.text(Platform::RouterOS))
 }
 
-/// A run of `args`, with no `ssh` to reach a device with.
+/// A run of `args`, with only the file's directory on `PATH`: no `ssh` there but a test's own.
 fn run(args: &[&str], file: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_slipmesh-routeros"))
         .args(args)
@@ -43,7 +43,7 @@ fn a_failed_run_exits_nonzero_and_logs_the_whole_error_chain_naming_the_file_onc
         .join("slipmesh.yaml");
     let (success, log) = run(&["apply"], &missing);
     assert!(!success, "{log}");
-    assert!(log.contains("failed"), "{log}");
+    assert!(log.contains("slipmesh-routeros failed"), "{log}");
     assert_eq!(log.matches(&*missing.to_string_lossy()).count(), 1, "{log}");
     assert!(log.contains("No such file or directory"), "{log}");
 }
@@ -61,16 +61,27 @@ fn apply_without_a_node_takes_every_node_of_routeros_and_stops_at_the_first_devi
 }
 
 #[test]
-fn a_node_named_is_the_one_taken() {
+fn a_node_named_is_the_one_reached_as_the_user_given() {
     let file = network();
+    let dir = file.path().parent().unwrap().to_owned();
+    let ssh = dir.join("ssh");
+    std::fs::write(
+        &ssh,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let (success, log) = run(
         &["apply", "--node", "node-c", "--user", "ops"],
         &file.path(),
     );
     assert!(!success, "{log}");
+    let args = std::fs::read_to_string(dir.join("ssh.args")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(args.windows(2).any(|w| w == ["-l", "ops"]), "{args:?}");
     assert!(
-        log.contains("node-c") && log.contains("failed to run ssh"),
-        "{log}"
+        args.contains(&"node-c") && !args.contains(&"node-b"),
+        "{args:?}"
     );
 }
 

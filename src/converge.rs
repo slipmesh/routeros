@@ -10,14 +10,23 @@ use crate::mikrotik::{
 use sliplib_tool::Converged;
 use sliplib_tool::ssh::Ssh;
 
-fn record_changes<D: std::fmt::Debug>(report: &mut Converged, table: &str, plan: &Plan<D>) {
+/// `note` is what an update's line ends with.
+fn record_changes<D: std::fmt::Debug>(
+    report: &mut Converged,
+    table: &str,
+    plan: &Plan<D>,
+    note: impl Fn(&str, &D) -> &'static str,
+) {
     report.counts.added += plan.add.len();
     report.counts.updated += plan.update.len();
     for d in &plan.add {
         report.diff_lines.push(format!("+ {table}: {d:?}"));
     }
     for (id, d) in &plan.update {
-        report.diff_lines.push(format!("~ {table} ({id}): {d:?}"));
+        let note = note(id, d);
+        report
+            .diff_lines
+            .push(format!("~ {table} ({id}): {d:?}{note}"));
     }
 }
 
@@ -27,8 +36,9 @@ fn record<D: std::fmt::Debug>(
     table: &str,
     current: &[Held<D>],
     plan: &Plan<D>,
+    note: impl Fn(&str, &D) -> &'static str,
 ) {
-    record_changes(report, table, plan);
+    record_changes(report, table, plan, note);
     report.counts.removed += plan.remove.len();
     for id in &plan.remove {
         match current.iter().find(|c| &c.id == id) {
@@ -75,7 +85,9 @@ fn plan_of<T: Keyed>(
     desired: &[T::Desired],
 ) -> Plan<T::Desired> {
     let plan = T::plan(current, desired);
-    record(report, T::NAME, current, &plan);
+    record(report, T::NAME, current, &plan, |id, d| {
+        T::update_note(current, id, d)
+    });
     plan
 }
 
@@ -112,7 +124,7 @@ fn singleton_step<T: Singleton>(
 ) -> anyhow::Result<()> {
     let current = mikrotik::read_singleton::<T>(device, name)?;
     let plan = diff::singleton(current.as_ref(), desired);
-    record_changes(report, T::NAME, &plan);
+    record_changes(report, T::NAME, &plan, |_, _| "");
     if apply {
         mikrotik::send::<T>(device, &mikrotik::commands::<T>(&plan))?;
     }
@@ -201,7 +213,8 @@ mod tests {
         let interface = DesiredWireguardInterface {
             name: "mesh-gone".to_owned(),
             listen_port: 51820,
-            private_key_b64: fixture_key("own").into(),
+            public_key_b64: fixture_key("own"),
+            private_key: None,
             disabled: false,
             mtu: None,
         };
@@ -218,6 +231,28 @@ mod tests {
         ]);
         let addresses = mikrotik::footprint::<IpAddresses>(&[address], &ours).unwrap();
         assert_eq!(crate::diff::ip_addresses(&addresses, &[]).remove, ["*3"]);
+    }
+
+    #[test]
+    fn an_update_that_writes_a_new_key_says_so_without_the_key() {
+        let interface = |label: &str, mtu| {
+            let key = sliplib_secrets::wireguard::PrivateKey::from(fixture_key(label).as_str());
+            crate::config::desired_wireguard_interface("mesh-east", 51820, &key, mtu).unwrap()
+        };
+        let line = |desired: DesiredWireguardInterface| {
+            let mut report = Converged::default();
+            let held = [held("*1", interface("old", None))];
+            plan_of::<WireguardInterfaces>(&mut report, &held, &[desired]);
+            let [line] = &report.diff_lines[..] else {
+                panic!("one line: {:?}", report.diff_lines);
+            };
+            line.clone()
+        };
+        let rekeyed = line(interface("new", None));
+        assert!(rekeyed.ends_with(" (new key)"), "{rekeyed}");
+        assert!(!rekeyed.contains(&fixture_key("new")), "{rekeyed}");
+        let mtu_only = line(interface("old", Some(1380)));
+        assert!(!mtu_only.contains("new key"), "{mtu_only}");
     }
 
     #[test]
@@ -238,6 +273,7 @@ mod tests {
             "ip address",
             &[held("*3", ip("192.0.2.3/32"))],
             &plan,
+            |id, d| IpAddresses::update_note(&[], id, d),
         );
         let counts = report.counts;
         assert_eq!((counts.added, counts.updated, counts.removed), (1, 1, 2));

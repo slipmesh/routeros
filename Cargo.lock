@@ -485,8 +485,8 @@ dependencies = [
 
 [[package]]
 name = "sliplib-config"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "indexmap",
  "serde",
@@ -498,8 +498,8 @@ dependencies = [
 
 [[package]]
 name = "sliplib-mesh"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "sliplib-config",
  "sliplib-net",
@@ -509,24 +509,24 @@ dependencies = [
 
 [[package]]
 name = "sliplib-net"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "ipnet",
 ]
 
 [[package]]
 name = "sliplib-runtime"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "sliplib-secrets"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -538,22 +538,24 @@ dependencies = [
 
 [[package]]
 name = "sliplib-tool"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "anstream",
  "anstyle",
+ "anyhow",
  "clap",
  "sliplib-config",
  "sliplib-mesh",
+ "sliplib-runtime",
  "thiserror",
  "tracing",
 ]
 
 [[package]]
 name = "sliplib-yaml"
-version = "0.41.0"
-source = "git+https://github.com/slipmesh/sliplib?rev=d301a315c1af471a6e17941630dc523649af51ca#d301a315c1af471a6e17941630dc523649af51ca"
+version = "0.42.0"
+source = "git+https://github.com/slipmesh/sliplib?tag=v0.42.0#223150b8c7f600143ede7af7dc4ddc62d2d3823d"
 dependencies = [
  "serde",
  "serde_path_to_error",

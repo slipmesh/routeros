@@ -2,62 +2,10 @@
 //! so a shared table's rows reach it only through `mikrotik::Keyed::is_ours`.
 
 use sliplib_secrets::wireguard::PrivateKey;
-use std::collections::HashMap;
-use std::hash::Hash;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plan<D> {
-    pub add: Vec<D>,
-    pub update: Vec<(String, D)>,
-    pub remove: Vec<String>,
-}
-
-#[cfg(test)]
-impl<D> Plan<D> {
-    pub fn is_empty(&self) -> bool {
-        self.add.is_empty() && self.update.is_empty() && self.remove.is_empty()
-    }
-}
-
-/// A row the device holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Held<D> {
-    pub id: String,
-    pub value: D,
-}
-
-/// `unchanged` takes the held value, then the desired one.
-fn diff<D: Clone, K: Eq + Hash>(
-    current: &[Held<D>],
-    desired: &[D],
-    key: impl Fn(&D) -> K,
-    unchanged: impl Fn(&D, &D) -> bool,
-) -> Plan<D> {
-    let mut desired_by_key: HashMap<K, &D> = desired.iter().map(|d| (key(d), d)).collect();
-
-    let mut remove = Vec::new();
-    let mut update = Vec::new();
-
-    for c in current {
-        match desired_by_key.remove(&key(&c.value)) {
-            Some(d) => {
-                if !unchanged(&c.value, d) {
-                    update.push((c.id.clone(), d.clone()));
-                }
-            }
-            None => remove.push(c.id.clone()),
-        }
-    }
-
-    let add = desired_by_key.into_values().cloned().collect();
-
-    Plan {
-        add,
-        update,
-        remove,
-    }
-}
+use sliplib_tool::plan::diff;
+pub use sliplib_tool::plan::{Held, Plan};
 
 pub fn singleton<D: PartialEq + Clone>(current: Option<&Held<D>>, desired: &D) -> Plan<D> {
     let (add, update) = match current {

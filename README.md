@@ -31,8 +31,8 @@ Requires:
 - `ssh <node>` reaching the device without a prompt: the tool runs `ssh -o BatchMode=yes -- <node>`,
   so the address, user, port and key come from the ssh configuration (`~/.ssh/config`) and an
   agent or key file, and the device's host key must already be known.
-- A device user whose group has the `ssh`, `read`, `write` and `sensitive` policies; without
-  `sensitive` the device hides the WireGuard private keys it holds.
+- A device user whose group has the `ssh`, `read` and `write` policies. The tool reads no secret
+  from the device: it compares an interface's public key and writes its private key.
 - An interface list `LAN` on the device. Every mesh interface becomes a member of it; the tool does
   not create the list.
 

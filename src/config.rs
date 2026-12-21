@@ -13,9 +13,28 @@ use sliplib_config::Prefix;
 use sliplib_config::awg::{AwgConfig, PeerEntry};
 use sliplib_config::router::{ROUTER_LOOPBACK, RouterConfig};
 use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
+use sliplib_secrets::wireguard::PrivateKey;
 use std::collections::BTreeSet;
 
 pub const LAN_LIST: &str = "LAN";
+
+pub fn desired_wireguard_interface(
+    name: &str,
+    listen_port: u16,
+    private_key: &PrivateKey,
+    mtu: Option<u32>,
+) -> anyhow::Result<DesiredWireguardInterface> {
+    Ok(DesiredWireguardInterface {
+        name: name.to_owned(),
+        listen_port,
+        public_key_b64: private_key
+            .public_key()
+            .map_err(|e| anyhow::anyhow!("interface {name:?}: private key: {e}"))?,
+        private_key: Some(private_key.clone()),
+        disabled: false,
+        mtu,
+    })
+}
 
 /// A duration as it is written to the device and as a value read back is compared: `<s>s`, or
 /// `<ms>ms` short of a whole second.
@@ -127,13 +146,12 @@ pub fn desired_state(
     );
 
     for iface in &awg.interfaces {
-        wireguard_interfaces.push(DesiredWireguardInterface {
-            name: iface.name.clone(),
-            listen_port: iface.listen_port,
-            private_key_b64: iface.private_key.clone(),
-            disabled: false,
-            mtu: iface.mtu,
-        });
+        wireguard_interfaces.push(desired_wireguard_interface(
+            &iface.name,
+            iface.listen_port,
+            &iface.private_key,
+            iface.mtu,
+        )?);
         list_members.push(DesiredListMember {
             list: LAN_LIST.to_string(),
             interface: iface.name.clone(),
@@ -508,8 +526,8 @@ mod tests {
         assert_eq!(state.wireguard_interfaces[0].name, "mesh-2");
         assert_eq!(state.wireguard_interfaces[0].listen_port, 51820);
         assert_eq!(
-            state.wireguard_interfaces[0].private_key_b64.expose(),
-            wg_key("own")
+            state.wireguard_interfaces[0].private_key,
+            Some(wg_key("own").into())
         );
 
         assert_eq!(state.wireguard_peers.len(), 1);

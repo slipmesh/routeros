@@ -35,7 +35,10 @@ pub fn is_raw_orphan_id(interface: &str) -> bool {
 pub struct DesiredWireguardInterface {
     pub name: String,
     pub listen_port: u16,
-    pub private_key_b64: PrivateKey,
+    /// Compared: the device prints its private key only to a user allowed to read secrets.
+    pub public_key_b64: String,
+    /// Written, never read: `None` on a row of the device.
+    pub private_key: Option<PrivateKey>,
     pub disabled: bool,
     pub mtu: Option<u32>,
 }
@@ -49,9 +52,8 @@ pub fn wireguard_interfaces(
         desired,
         |d| d.name.clone(),
         |c, d| {
-            // RouterOS reads a key back clamped: compared as text, each run would rewrite it.
-            (c.listen_port, c.disabled, &c.private_key_b64)
-                == (d.listen_port, d.disabled, &d.private_key_b64)
+            (c.listen_port, c.disabled, &c.public_key_b64)
+                == (d.listen_port, d.disabled, &d.public_key_b64)
                 && d.mtu.is_none_or(|mtu| c.mtu == Some(mtu))
         },
     )
@@ -317,13 +319,13 @@ mod singleton_tests {
 mod wireguard_interfaces_tests {
     use super::*;
     use crate::test_support::{held, wg_key};
-    use sliplib_secrets::wireguard::encode_key;
 
     fn desired(name: &str, port: u16) -> DesiredWireguardInterface {
         DesiredWireguardInterface {
             name: name.to_string(),
             listen_port: port,
-            private_key_b64: wg_key("interface").into(),
+            public_key_b64: wg_key("interface"),
+            private_key: None,
             disabled: false,
             mtu: None,
         }
@@ -335,7 +337,8 @@ mod wireguard_interfaces_tests {
             DesiredWireguardInterface {
                 name: name.to_string(),
                 listen_port: port,
-                private_key_b64: wg_key("interface").into(),
+                public_key_b64: wg_key("interface"),
+                private_key: None,
                 disabled: false,
                 mtu: Some(1420),
             },
@@ -355,21 +358,11 @@ mod wireguard_interfaces_tests {
     }
 
     #[test]
-    fn a_key_is_updated_when_it_changes_and_left_as_the_device_clamps_it() {
+    fn a_key_is_updated_when_its_public_key_changes() {
         let mut d = desired("mesh-east", 51820);
-        d.private_key_b64 = wg_key("new").into();
+        d.public_key_b64 = wg_key("new");
         let plan = wireguard_interfaces(&[current("*1", "mesh-east", 51820)], &[d.clone()]);
-        assert_eq!(plan.update.len(), 1);
-        assert_eq!(plan.update[0].1, d);
-
-        // Every bit set, as generated and as RouterOS stores it once clamped.
-        let mut clamped = [0xFF; 32];
-        clamped[0] = 0xF8;
-        clamped[31] = 0x7F;
-        d.private_key_b64 = encode_key(&[0xFF; 32]).into();
-        let mut c = current("*1", "mesh-east", 51820);
-        c.value.private_key_b64 = encode_key(&clamped).into();
-        assert!(wireguard_interfaces(&[c], &[d]).is_empty());
+        assert_eq!(plan.update, [("*1".to_owned(), d)]);
     }
 
     #[test]

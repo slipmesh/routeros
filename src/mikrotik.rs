@@ -63,15 +63,9 @@ fn milliseconds(text: &str) -> anyhow::Result<u64> {
     Ok(seconds * 1000 + millis)
 }
 
-/// A duration written as the generator writes it: `<s>s`, or `<ms>ms` short of a whole second.
 fn get_opt_duration(row: &Row, key: &str) -> anyhow::Result<Option<String>> {
     get(row, key)
-        .map(|v| {
-            milliseconds(v).map(|ms| match ms % 1000 {
-                0 => format!("{}s", ms / 1000),
-                _ => format!("{ms}ms"),
-            })
-        })
+        .map(|v| milliseconds(v).map(crate::config::duration))
         .transpose()
         .with_context(|| format!("field {key:?}"))
 }
@@ -90,9 +84,10 @@ fn yes_no(on: bool) -> Option<String> {
     Some(if on { "yes" } else { "no" }.to_owned())
 }
 
-/// A list as its items joined by `,`, the way it is written; a `null` field as no field.
+/// A list as its items joined by `,`, the way it is written. An empty value is no field, as the
+/// diff wants an unset one: a peer without an endpoint reads back `"endpoint-address":""`.
 fn text(value: Value) -> Option<String> {
-    Some(match value {
+    let text = match value {
         Value::Null => return None,
         Value::String(text) => text,
         Value::Array(items) => items
@@ -101,13 +96,14 @@ fn text(value: Value) -> Option<String> {
             .collect::<Vec<_>>()
             .join(","),
         other => other.to_string(),
-    })
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 fn rows(printed: &str) -> anyhow::Result<Vec<Row>> {
     let table: Vec<Map<String, Value>> = serde_json::from_str(printed).map_err(|e| {
-        // JSON may hold a private key; a message from the console holds none.
-        if printed.trim_start().starts_with(['[', '{']) {
+        // A row may hold a private key; a message from the console holds no `{`.
+        if printed.contains('{') {
             anyhow::anyhow!("the device printed a table this tool cannot read: {e}")
         } else {
             anyhow::anyhow!("the device printed no table: {}", printed.trim())
@@ -907,7 +903,7 @@ mod tests {
 
     #[test]
     fn a_table_printed_as_json_reads_as_rows_of_text() {
-        let printed = r#"[{".id":"*1","disabled":false,"mtu":1440,"comment":"123","allowed-address":["0.0.0.0/0","::/0"],"client-allowed-address":[],"cleared":null},{".id":"*2"}]"#;
+        let printed = r#"[{".id":"*1","disabled":false,"mtu":1440,"comment":"123","allowed-address":["0.0.0.0/0","::/0"],"client-allowed-address":[],"endpoint-address":"","cleared":null},{".id":"*2"}]"#;
         let read = rows(&format!("{printed}\r\n")).unwrap();
         assert_eq!(
             read,
@@ -918,7 +914,6 @@ mod tests {
                     ("mtu", "1440"),
                     ("comment", "123"),
                     ("allowed-address", "0.0.0.0/0,::/0"),
-                    ("client-allowed-address", ""),
                 ]),
                 row(&[(".id", "*2")]),
             ]
@@ -931,11 +926,13 @@ mod tests {
         let error = format!("{:#}", rows(message).unwrap_err());
         assert!(error.contains(message), "{error}");
         let key = wg_key("own");
-        let error = format!(
-            "{:#}",
-            rows(&format!(r#"{{"private-key":"{key}"}}"#)).unwrap_err()
-        );
-        assert!(!error.contains(&key), "{error}");
+        for printed in [
+            format!(r#"{{"private-key":"{key}"}}"#),
+            format!(r#"warning: x [{{"private-key":"{key}"}}]"#),
+        ] {
+            let error = format!("{:#}", rows(&printed).unwrap_err());
+            assert!(!error.contains(&key), "{error}");
+        }
     }
 
     #[test]
@@ -944,6 +941,7 @@ mod tests {
             ("00:00:25", "25s"),
             ("00:01:00", "60s"),
             ("00:00:00.500", "500ms"),
+            ("00:00:01", "1s"),
             ("00:00:01.500", "1500ms"),
             ("1d02:00:00", "93600s"),
             ("2w1d00:00:01.250", "1296001250ms"),

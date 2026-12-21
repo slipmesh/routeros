@@ -16,6 +16,15 @@ use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
 use std::collections::BTreeSet;
 
 pub const LAN_LIST: &str = "LAN";
+
+/// A duration as it is written to the device and as a value read back is compared: `<s>s`, or
+/// `<ms>ms` short of a whole second.
+pub fn duration(milliseconds: u64) -> String {
+    match milliseconds % 1000 {
+        0 => format!("{}s", milliseconds / 1000),
+        _ => format!("{milliseconds}ms"),
+    }
+}
 pub const OSPF_INSTANCE: &str = "default";
 pub const OSPF_AREA: &str = "backbone";
 pub const BGP_INSTANCE: &str = "default";
@@ -193,8 +202,8 @@ pub fn desired_state(
             area: OSPF_AREA.to_string(),
             type_: Some("ptp".to_string()),
             cost: Some(router.ospf.cost),
-            hello_interval: Some(format!("{}s", router.ospf.hello_s)),
-            dead_interval: Some(format!("{}s", router.ospf.dead_s)),
+            hello_interval: Some(duration(u64::from(router.ospf.hello_s) * 1000)),
+            dead_interval: Some(duration(u64::from(router.ospf.dead_s) * 1000)),
             passive: false,
             use_bfd: router.bfd.is_some(),
             disabled: false,
@@ -209,8 +218,8 @@ pub fn desired_state(
             .iter()
             .map(|name| DesiredBfdConfiguration {
                 interfaces: (*name).to_string(),
-                min_rx: format!("{}ms", bfd.min_rx_ms),
-                min_tx: format!("{}ms", bfd.min_tx_ms),
+                min_rx: duration(u64::from(bfd.min_rx_ms.get())),
+                min_tx: duration(u64::from(bfd.min_tx_ms.get())),
                 multiplier: u16::from(bfd.multiplier.get()),
             })
             .collect(),
@@ -387,15 +396,16 @@ mod tests {
         router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
 
         router.bfd = Some(sliplib_config::router::BfdSettings {
-            min_rx_ms: 500.try_into().unwrap(),
-            min_tx_ms: 300.try_into().unwrap(),
+            min_rx_ms: 1000.try_into().unwrap(),
+            min_tx_ms: 1500.try_into().unwrap(),
             multiplier: 5.try_into().unwrap(),
         });
         let on = desired_state(&awg, &router, &[]).unwrap();
         assert_eq!(on.bfd_configurations.len(), 1);
         assert_eq!(on.bfd_configurations[0].interfaces, "mesh-2");
-        assert_eq!(on.bfd_configurations[0].min_rx, "500ms");
-        assert_eq!(on.bfd_configurations[0].min_tx, "300ms");
+        // As the device's `00:00:01` and `00:00:01.500` read back.
+        assert_eq!(on.bfd_configurations[0].min_rx, "1s");
+        assert_eq!(on.bfd_configurations[0].min_tx, "1500ms");
         assert_eq!(on.bfd_configurations[0].multiplier, 5);
         for t in &on.ospf_interface_templates {
             assert_eq!(

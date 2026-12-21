@@ -160,6 +160,14 @@ pub(crate) trait Keyed: Table + Sized {
     fn commands(_current: &[Held<Self::Desired>], plan: &Plan<Self::Desired>) -> Vec<Command> {
         commands::<Self>(plan)
     }
+    /// What `--diff` adds to the line of an update, besides the row.
+    fn update_note(
+        _current: &[Held<Self::Desired>],
+        _id: &str,
+        _d: &Self::Desired,
+    ) -> &'static str {
+        ""
+    }
 }
 
 pub(crate) trait Singleton: Table<Desired: PartialEq> {
@@ -342,19 +350,13 @@ impl Keyed for WireguardInterfaces {
 
     /// The private key goes only where the device holds another one: it is a secret on the wire.
     fn commands(current: &[Held<Self::Desired>], plan: &Plan<Self::Desired>) -> Vec<Command> {
-        let rekeyed = |id: &String, d: &Self::Desired| {
-            current
-                .iter()
-                .find(|c| &c.id == id)
-                .is_none_or(|c| c.value.public_key_b64 != d.public_key_b64)
-        };
         let unchanged = Plan {
             update: vec![],
             ..plan.clone()
         };
         let updates = plan.update.iter().map(|(id, d)| {
             let mut attributes = Self::set_attributes(d);
-            if rekeyed(id, d) {
+            if rekeyed(current, id, d) {
                 attributes.extend(private_key(d));
             }
             Command::Set(id.clone(), attributes)
@@ -364,6 +366,25 @@ impl Keyed for WireguardInterfaces {
             .chain(updates)
             .collect()
     }
+
+    fn update_note(current: &[Held<Self::Desired>], id: &str, d: &Self::Desired) -> &'static str {
+        if rekeyed(current, id, d) {
+            " (new key)"
+        } else {
+            ""
+        }
+    }
+}
+
+fn rekeyed(
+    current: &[Held<DesiredWireguardInterface>],
+    id: &str,
+    d: &DesiredWireguardInterface,
+) -> bool {
+    current
+        .iter()
+        .find(|c| c.id == id)
+        .is_none_or(|c| c.value.public_key_b64 != d.public_key_b64)
 }
 
 fn private_key(d: &DesiredWireguardInterface) -> Option<(&'static str, Option<String>)> {
@@ -1116,6 +1137,40 @@ mod tests {
         };
         assert!(!sets_key(desired.public_key_b64.clone()));
         assert!(sets_key(wg_key("other")));
+    }
+
+    #[test]
+    fn interfaces_are_removed_then_added_with_the_desired_key_then_updated() {
+        let interface = |name: &str, label: &str| {
+            let key = PrivateKey::from(wg_key(label).as_str());
+            crate::config::desired_wireguard_interface(name, 51820, &key, None).unwrap()
+        };
+        let added = interface("mesh-new", "new");
+        let updated = interface("mesh-east", "east");
+        let plan = Plan {
+            add: vec![added.clone()],
+            update: vec![("*1".to_owned(), updated.clone())],
+            remove: vec!["*2".to_owned()],
+        };
+        let held = crate::test_support::held("*1", updated);
+        let commands = WireguardInterfaces::commands(&[held], &plan);
+        let [
+            Command::Remove(removed),
+            Command::Add(attributes),
+            Command::Set(set, _),
+        ] = &commands[..]
+        else {
+            panic!("a remove, an add and a set, in that order");
+        };
+        assert_eq!((removed.as_str(), set.as_str()), ("*2", "*1"));
+        let written = |key: &str| {
+            attributes
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(written("name"), Some(Some("mesh-new".to_owned())));
+        assert_eq!(written("private-key"), Some(Some(wg_key("new"))));
     }
 
     #[test]

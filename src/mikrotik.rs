@@ -105,8 +105,14 @@ fn text(value: Value) -> Option<String> {
 }
 
 fn rows(printed: &str) -> anyhow::Result<Vec<Row>> {
-    let table: Vec<Map<String, Value>> = serde_json::from_str(printed)
-        .with_context(|| format!("the device printed no table: {}", printed.trim()))?;
+    let table: Vec<Map<String, Value>> = serde_json::from_str(printed).map_err(|e| {
+        // JSON may hold a private key; a message from the console holds none.
+        if printed.trim_start().starts_with(['[', '{']) {
+            anyhow::anyhow!("the device printed a table this tool cannot read: {e}")
+        } else {
+            anyhow::anyhow!("the device printed no table: {}", printed.trim())
+        }
+    })?;
     Ok(table
         .into_iter()
         .map(|row| {
@@ -917,7 +923,19 @@ mod tests {
                 row(&[(".id", "*2")]),
             ]
         );
-        assert!(rows("bad parameter show-sensitive (line 1 column 60)").is_err());
+    }
+
+    #[test]
+    fn a_print_that_is_no_table_is_quoted_only_when_it_is_no_json() {
+        let message = "bad parameter show-sensitive (line 1 column 60)";
+        let error = format!("{:#}", rows(message).unwrap_err());
+        assert!(error.contains(message), "{error}");
+        let key = wg_key("own");
+        let error = format!(
+            "{:#}",
+            rows(&format!(r#"{{"private-key":"{key}"}}"#)).unwrap_err()
+        );
+        assert!(!error.contains(&key), "{error}");
     }
 
     #[test]

@@ -3,9 +3,9 @@
 One-shot CLI tool that converges a MikroTik RouterOS device into the mesh's desired state:
 WireGuard tunnels plus OSPF/iBGP dynamic routing, computed from the device's node in the files of
 `slipmesh.yaml` by [`sliplib-mesh`](https://github.com/slipmesh/sliplib). It applies that state over
-RouterOS's binary API ([`mikrotik-rs`](https://github.com/ferrohd/mikrotik-rs)), and needs no
-Kubernetes: run it by hand, from cron or a systemd timer. It reads the files once, connects once,
-converges and exits.
+the system's `ssh`, reading each table as JSON and writing it with console commands, and needs no
+Kubernetes: run it by hand, from cron or a systemd timer. It reads the files once, converges and
+exits.
 
 ## Usage
 
@@ -27,17 +27,12 @@ Requires:
   the node and of each of its peers; run `slipmesh mint` once to write them. Anything missing is a
   fatal error before the device is touched. A `template`, `patch` or `vars` document aimed at
   `routeros` is refused.
-- The device's API credentials in the environment, never as flags:
-
-  | variable | |
-  | --- | --- |
-  | `SLIPMESH_ROUTEROS_HOST` | required |
-  | `SLIPMESH_ROUTEROS_PORT` | optional, `8729` (API-SSL) when unset |
-  | `SLIPMESH_ROUTEROS_USERNAME` | required |
-  | `SLIPMESH_ROUTEROS_PASSWORD` | optional; unset logs in without one, set and empty with an empty one |
-
-- Network access to the device's API-SSL port, with a TLS certificate the host's own trust store
-  validates.
+- RouterOS 7.21 or later.
+- `ssh <node>` reaching the device without a prompt: the tool runs `ssh -o BatchMode=yes -- <node>`,
+  so the address, user, port and key come from the ssh configuration (`~/.ssh/config`) and an
+  agent or key file, and the device's host key must already be known.
+- A device user whose group has the `ssh`, `read`, `write` and `sensitive` policies; without
+  `sensitive` the device hides the WireGuard private keys it holds.
 - An interface list `LAN` on the device. Every mesh interface becomes a member of it; the tool does
   not create the list.
 

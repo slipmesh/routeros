@@ -1,5 +1,5 @@
-# Reading a table and sending its commands are a thin shim over the RouterOS API that only a live
-# device exercises (see `src/mikrotik.rs`): no unit test can tell a call to it from none. Which rows
+# Reading a table and sending its commands are a thin shim over the device's console that only a
+# live device exercises (see `src/mikrotik.rs`): no unit test can tell a call to it from none. Which rows
 # a read keeps and which commands a plan becomes are decided apart from it, and tested.
 # The attribute lists below are the same kind of shim: only a device tells a right list from a
 # wrong one. The lists a test reaches are not excluded.

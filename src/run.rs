@@ -1,28 +1,23 @@
-//! The one-shot pipeline: read the files of slipmesh.yaml once, connect to the device once,
-//! converge, exit. No state is carried between invocations.
+//! The one-shot pipeline: read the files of slipmesh.yaml once, converge the device, exit. No state
+//! is carried between invocations.
 
 use crate::cli::Cli;
 use crate::config;
 use crate::converge::{self, ConvergeReport};
-use crate::credentials;
 use crate::slipmesh;
 use anyhow::Context;
+use sliplib_tool::ssh::Ssh;
 
-pub async fn run(cli: &Cli) -> anyhow::Result<ConvergeReport> {
+pub fn run(cli: &Cli) -> anyhow::Result<ConvergeReport> {
     let configs =
         slipmesh::read_node(&cli.inputs, &cli.node).context("failed to read the node's configs")?;
 
-    let credentials = credentials::from_env()?;
-
-    let device = crate::mikrotik::connect(&credentials)
-        .await
-        .context("failed to connect to the RouterOS device")?;
+    let device = Ssh::new(&cli.node, None);
 
     let physically_connected = crate::mikrotik::read_physically_connected_prefixes(&device)
-        .await
         .context("failed to read physically-connected prefixes from the device")?;
 
     let desired = config::desired_state(&configs.awg, &configs.router, &physically_connected)?;
 
-    converge::run(&device, &desired, cli.applies()).await
+    converge::run(&device, &desired, cli.applies())
 }

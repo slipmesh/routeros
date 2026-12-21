@@ -7,7 +7,7 @@ use crate::mikrotik::{
     Keyed, ListMembers, LoopbackBridge, OspfArea, OspfInstance, OspfInterfaceTemplates, Singleton,
     WireguardInterfaces, WireguardPeers,
 };
-use mikrotik_rs::MikrotikDevice;
+use sliplib_tool::ssh::Ssh;
 
 #[derive(Debug, Default)]
 pub struct ConvergeReport {
@@ -84,69 +84,65 @@ fn plan_of<T: Keyed>(
     plan
 }
 
-async fn write<T: Keyed>(
-    device: &MikrotikDevice,
+fn write<T: Keyed>(
+    device: &Ssh,
     current: &[Held<T::Desired>],
     plan: &Plan<T::Desired>,
     apply: bool,
 ) -> anyhow::Result<()> {
     if apply {
-        mikrotik::send::<T>(device, &T::commands(current, plan)).await?;
+        mikrotik::send::<T>(device, &T::commands(current, plan))?;
     }
     Ok(())
 }
 
-async fn step<T: Keyed>(
-    device: &MikrotikDevice,
+fn step<T: Keyed>(
+    device: &Ssh,
     report: &mut ConvergeReport,
     ours: &[String],
     desired: &[T::Desired],
     apply: bool,
 ) -> anyhow::Result<()> {
-    let current = mikrotik::read::<T>(device, ours).await?;
+    let current = mikrotik::read::<T>(device, ours)?;
     let plan = plan_of::<T>(report, &current, desired);
-    write::<T>(device, &current, &plan, apply).await
+    write::<T>(device, &current, &plan, apply)
 }
 
-async fn singleton_step<T: Singleton>(
-    device: &MikrotikDevice,
+fn singleton_step<T: Singleton>(
+    device: &Ssh,
     report: &mut ConvergeReport,
     name: &str,
     desired: &T::Desired,
     apply: bool,
 ) -> anyhow::Result<()> {
-    let current = mikrotik::read_singleton::<T>(device, name).await?;
+    let current = mikrotik::read_singleton::<T>(device, name)?;
     let plan = diff::singleton(current.as_ref(), desired);
     report.record_changes(T::NAME, &plan);
     if apply {
-        mikrotik::send::<T>(device, &mikrotik::commands::<T>(&plan)).await?;
+        mikrotik::send::<T>(device, &mikrotik::commands::<T>(&plan))?;
     }
     Ok(())
 }
 
-pub async fn run(
-    device: &MikrotikDevice,
-    desired: &DesiredState,
-    apply: bool,
-) -> anyhow::Result<ConvergeReport> {
+pub fn run(device: &Ssh, desired: &DesiredState, apply: bool) -> anyhow::Result<ConvergeReport> {
     let mut report = ConvergeReport::default();
 
     // Read first, so that the members of an interface deleted below go in this run.
-    let current_wg = mikrotik::read::<WireguardInterfaces>(device, &[]).await?;
+    let current_wg = mikrotik::read::<WireguardInterfaces>(device, &[])?;
     let ours = our_interfaces(&desired.wireguard_interfaces, &current_wg);
 
     // Members go before any interface is deleted.
-    let current_members = mikrotik::read::<ListMembers>(device, &ours).await?;
+    let current_members = mikrotik::read::<ListMembers>(device, &ours)?;
     let members = plan_of::<ListMembers>(&mut report, &current_members, &desired.list_members);
-    write::<ListMembers>(device, &current_members, &only_remove(&members), apply).await?;
+    write::<ListMembers>(device, &current_members, &only_remove(&members), apply)?;
 
     let wg =
         plan_of::<WireguardInterfaces>(&mut report, &current_wg, &desired.wireguard_interfaces);
-    write::<WireguardInterfaces>(device, &current_wg, &wg, apply).await?;
+    write::<WireguardInterfaces>(device, &current_wg, &wg, apply)?;
 
     // The bridge goes before its own address.
     let bridge = &desired.loopback_bridge;
-    singleton_step::<LoopbackBridge>(device, &mut report, &bridge.name, bridge, apply).await?;
+    singleton_step::<LoopbackBridge>(device, &mut report, &bridge.name, bridge, apply)?;
 
     let mut our_ifaces = ours.clone();
     our_ifaces.push(bridge.name.clone());
@@ -156,8 +152,7 @@ pub async fn run(
         &our_ifaces,
         &desired.ip_addresses,
         apply,
-    )
-    .await?;
+    )?;
 
     step::<Ipv6Addresses>(
         device,
@@ -165,31 +160,30 @@ pub async fn run(
         &our_ifaces,
         &desired.ip_v6_addresses,
         apply,
-    )
-    .await?;
+    )?;
 
-    step::<WireguardPeers>(device, &mut report, &[], &desired.wireguard_peers, apply).await?;
+    step::<WireguardPeers>(device, &mut report, &[], &desired.wireguard_peers, apply)?;
 
     // Members are added after the interfaces exist.
-    write::<ListMembers>(device, &current_members, &only_add_update(&members), apply).await?;
+    write::<ListMembers>(device, &current_members, &only_add_update(&members), apply)?;
 
     let instance = &desired.ospf_instance;
-    singleton_step::<OspfInstance>(device, &mut report, &instance.name, instance, apply).await?;
+    singleton_step::<OspfInstance>(device, &mut report, &instance.name, instance, apply)?;
     let area = &desired.ospf_area;
-    singleton_step::<OspfArea>(device, &mut report, &area.name, area, apply).await?;
+    singleton_step::<OspfArea>(device, &mut report, &area.name, area, apply)?;
 
     // BFD goes before the templates: RouterOS refuses a BFD session no entry covers.
-    step::<BfdConfigurations>(device, &mut report, &[], &desired.bfd_configurations, apply).await?;
+    step::<BfdConfigurations>(device, &mut report, &[], &desired.bfd_configurations, apply)?;
 
     let templates = &desired.ospf_interface_templates;
-    step::<OspfInterfaceTemplates>(device, &mut report, &[], templates, apply).await?;
+    step::<OspfInterfaceTemplates>(device, &mut report, &[], templates, apply)?;
 
-    step::<BgpNetworks>(device, &mut report, &[], &desired.bgp_networks, apply).await?;
+    step::<BgpNetworks>(device, &mut report, &[], &desired.bgp_networks, apply)?;
 
     let bgp = &desired.bgp_instance;
-    singleton_step::<BgpInstance>(device, &mut report, &bgp.name, bgp, apply).await?;
+    singleton_step::<BgpInstance>(device, &mut report, &bgp.name, bgp, apply)?;
 
-    step::<BgpConnections>(device, &mut report, &[], &desired.bgp_connections, apply).await?;
+    step::<BgpConnections>(device, &mut report, &[], &desired.bgp_connections, apply)?;
 
     Ok(report)
 }
@@ -202,7 +196,7 @@ mod tests {
     fn row(pairs: &[(&str, &str)]) -> mikrotik::Row {
         pairs
             .iter()
-            .map(|(key, value)| (key.to_string(), Some(value.to_string())))
+            .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
     }
 

@@ -1,6 +1,6 @@
 //! Pure "compute what this RouterOS device should look like" logic - translates the node's
 //! `AwgConfig`/`RouterConfig` into RouterOS's own tables. Touches neither the `slipmesh` reader nor
-//! `mikrotik_rs`: I/O stays in thin shims, the logic that decides anything stays here.
+//! the device: I/O stays in thin shims, the logic that decides anything stays here.
 
 use crate::diff::{
     DesiredAddressListEntry, DesiredBfdConfiguration, DesiredBgpConnection, DesiredBgpInstance,

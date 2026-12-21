@@ -1,7 +1,6 @@
 mod cli;
 mod config;
 mod converge;
-mod credentials;
 mod diff;
 mod mikrotik;
 mod run;
@@ -21,13 +20,12 @@ fn style_of(line: &str) -> anstyle::Style {
     }
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
     sliplib_runtime::init_tracing();
 
     let args = cli::Cli::parse();
 
-    match run::run(&args).await {
+    match run::run(&args) {
         Ok(report) => {
             if args.diff {
                 for line in &report.diff_lines {

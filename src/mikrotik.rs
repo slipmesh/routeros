@@ -1,6 +1,5 @@
-//! The RouterOS device shim: the connection, reading a table and sending its commands.
+//! The RouterOS device shim: reading a table as JSON and writing its commands as console lines.
 
-use crate::credentials::RouterCredentials;
 use crate::diff::{
     self, DesiredAddressListEntry, DesiredBfdConfiguration, DesiredBgpConnection,
     DesiredBgpInstance, DesiredBridge, DesiredIpAddress, DesiredIpv6Address, DesiredListMember,
@@ -8,20 +7,21 @@ use crate::diff::{
     DesiredWireguardPeer, Held, Plan,
 };
 use anyhow::Context;
-use mikrotik_rs::proto::command::Cmd;
-use mikrotik_rs::{CommandBuilder, Event, MikrotikDevice};
+use serde_json::{Map, Value};
 use sliplib_config::router::ROUTER_LOOPBACK;
 use sliplib_net::Ipv4Net;
+use sliplib_tool::ssh::Ssh;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-pub(crate) type Row = HashMap<String, Option<String>>;
+pub(crate) type Row = HashMap<String, String>;
 
-pub(crate) type Attributes = Vec<(&'static str, String)>;
+/// A value of `None` is a flag, written without one.
+pub(crate) type Attributes = Vec<(&'static str, Option<String>)>;
 
 fn get<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
-    row.get(key).and_then(|v| v.as_deref())
+    row.get(key).map(String::as_str)
 }
 
 fn get_required<'a>(row: &'a Row, key: &str, id: &str) -> anyhow::Result<&'a str> {
@@ -47,77 +47,106 @@ fn get_opt_u16(row: &Row, key: &str) -> anyhow::Result<Option<u16>> {
         .transpose()
 }
 
-/// RouterOS reads the keepalive back with a unit (`25s`).
-fn get_opt_keepalive_seconds(row: &Row, key: &str) -> anyhow::Result<Option<u16>> {
+/// A duration as `print_command` reads it: `[<w>w][<d>d]HH:MM:SS[.mmm]`.
+fn milliseconds(text: &str) -> anyhow::Result<u64> {
+    let malformed = || anyhow::anyhow!("{text:?} is not a RouterOS duration");
+    let number = |digits: &str| digits.parse::<u64>().map_err(|_| malformed());
+    let (weeks, rest) = text.split_once('w').unwrap_or(("0", text));
+    let (days, clock) = rest.split_once('d').unwrap_or(("0", rest));
+    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, "0"));
+    let [hours, minutes, seconds] = clock.split(':').collect::<Vec<_>>()[..] else {
+        return Err(malformed());
+    };
+    let days = number(weeks)? * 7 + number(days)?;
+    let seconds = ((days * 24 + number(hours)?) * 60 + number(minutes)?) * 60 + number(seconds)?;
+    let millis = number(format!("{fraction:0<3}").get(..3).ok_or_else(malformed)?)?;
+    Ok(seconds * 1000 + millis)
+}
+
+/// A duration written as the generator writes it: `<s>s`, or `<ms>ms` short of a whole second.
+fn get_opt_duration(row: &Row, key: &str) -> anyhow::Result<Option<String>> {
     get(row, key)
         .map(|v| {
-            v.trim_end_matches('s').parse::<u16>().map_err(|e| {
-                anyhow::anyhow!("field {key:?} = {v:?} is not a keepalive duration: {e}")
+            milliseconds(v).map(|ms| match ms % 1000 {
+                0 => format!("{}s", ms / 1000),
+                _ => format!("{ms}ms"),
             })
         })
         .transpose()
+        .with_context(|| format!("field {key:?}"))
 }
 
-fn yes_no(on: bool) -> String {
-    if on { "yes" } else { "no" }.to_owned()
+fn get_opt_keepalive_seconds(row: &Row, key: &str) -> anyhow::Result<Option<u16>> {
+    get(row, key)
+        .map(|v| {
+            let seconds = milliseconds(v)? / 1000;
+            u16::try_from(seconds).map_err(|e| anyhow::anyhow!("{seconds} s: {e}"))
+        })
+        .transpose()
+        .with_context(|| format!("field {key:?}"))
 }
 
-/// Verified against the host's CA store, never `tls_insecure()`.
-pub async fn connect(creds: &RouterCredentials) -> anyhow::Result<MikrotikDevice> {
-    let mut roots = rustls::RootCertStore::empty();
-    for cert in rustls_native_certs::load_native_certs().certs {
-        roots.add(cert)?;
-    }
-    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    let server_name = rustls::pki_types::ServerName::try_from(creds.host.clone())
-        .map_err(|e| anyhow::anyhow!("invalid TLS server name {:?}: {e}", creds.host))?;
-
-    let addr = format!("{}:{}", creds.host, creds.port);
-    let device = MikrotikDevice::builder(addr)
-        .credentials(&creds.username, creds.password.as_deref())
-        .tls_config(std::sync::Arc::new(config), server_name)
-        .connect()
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to connect to RouterOS device: {e}"))?;
-    Ok(device)
+fn yes_no(on: bool) -> Option<String> {
+    Some(if on { "yes" } else { "no" }.to_owned())
 }
 
-async fn execute(device: &MikrotikDevice, cmd: CommandBuilder<Cmd>) -> anyhow::Result<Vec<Row>> {
-    let mut rx = device
-        .send_command(cmd.build())
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to send command: {e}"))?;
-    let mut rows = Vec::new();
-    while let Some(event) = rx.recv().await {
-        match event {
-            Event::Reply { response, .. } => rows.push(response.attributes),
-            Event::Done { .. } | Event::Empty { .. } => return Ok(rows),
-            Event::Trap { response, .. } => {
-                anyhow::bail!(
-                    "RouterOS command failed: {} (category: {:?})",
-                    response.message,
-                    response.category
-                )
-            }
-            Event::Fatal { reason } => anyhow::bail!("RouterOS connection failed: {reason}"),
-        }
-    }
-    Ok(rows)
+/// A list as its items joined by `,`, the way it is written; a `null` field as no field.
+fn text(value: Value) -> Option<String> {
+    Some(match value {
+        Value::Null => return None,
+        Value::String(text) => text,
+        Value::Array(items) => items
+            .into_iter()
+            .filter_map(text)
+            .collect::<Vec<_>>()
+            .join(","),
+        other => other.to_string(),
+    })
 }
 
-async fn print<T: Table>(device: &MikrotikDevice) -> anyhow::Result<Vec<Row>> {
-    let command = CommandBuilder::new().command(&format!("{}/print", T::PATH));
-    execute(device, command).await.context(T::NAME)
+fn rows(printed: &str) -> anyhow::Result<Vec<Row>> {
+    let table: Vec<Map<String, Value>> = serde_json::from_str(printed)
+        .with_context(|| format!("the device printed no table: {}", printed.trim()))?;
+    Ok(table
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .filter_map(|(key, value)| Some((key, text(value)?)))
+                .collect()
+        })
+        .collect())
+}
+
+/// `:serialize` would drop a duration's milliseconds, which `:tostr` keeps, and would read a
+/// string of digits as a number without `json.no-string-conversion`.
+fn print_command(path: &str, sensitive: bool) -> String {
+    let sensitive = if sensitive { " show-sensitive" } else { "" };
+    format!(
+        ":local rows ({{}}); \
+         :foreach row in=[{path}/print detail{sensitive} as-value] do={{ \
+         :local r ({{}}); \
+         :foreach k,v in=$row do={{ \
+         :if ([:typeof $v] = \"time\") do={{ :set ($r->$k) [:tostr $v] }} else={{ :set ($r->$k) $v }} \
+         }}; \
+         :set ($rows->[:len $rows]) $r \
+         }}; \
+         :put [:serialize to=json options=json.no-string-conversion $rows]"
+    )
+}
+
+fn print<T: Table>(device: &Ssh) -> anyhow::Result<Vec<Row>> {
+    let printed = device
+        .run(Some(&print_command(T::PATH, T::SENSITIVE)), "")
+        .context(T::NAME)?;
+    rows(&printed).context(T::NAME)
 }
 
 pub(crate) trait Table {
     type Desired: Clone + Debug;
     const PATH: &'static str;
     const NAME: &'static str;
+    /// Its rows hold a secret, which `print` shows only when asked to.
+    const SENSITIVE: bool = false;
     fn add_attributes(desired: &Self::Desired) -> Attributes;
     fn set_attributes(desired: &Self::Desired) -> Attributes {
         Self::add_attributes(desired)
@@ -146,27 +175,53 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    fn build(&self, path: &str) -> CommandBuilder<Cmd> {
-        let command = |verb: &str| CommandBuilder::new().command(&format!("{path}/{verb}"));
+    fn line(&self, path: &str) -> String {
         match self {
-            Self::Remove(id) => command("remove").attribute(".id", Some(id)),
-            Self::Add(attributes) => with_attributes(command("add"), attributes),
+            Self::Remove(id) => format!("{path}/remove numbers={}", quoted(id)),
+            Self::Add(attributes) => format!("{path}/add{}", written(attributes)),
             Self::Set(id, attributes) => {
-                with_attributes(command("set").attribute(".id", Some(id)), attributes)
+                format!("{path}/set numbers={}{}", quoted(id), written(attributes))
             }
-            // RouterOS addresses the row as `numbers` here, not `.id` as `set` does.
-            Self::Unset(id, property) => command("unset")
-                .attribute("numbers", Some(id))
-                .attribute("value-name", Some(property)),
+            Self::Unset(id, property) => format!(
+                "{path}/unset numbers={} value-name={}",
+                quoted(id),
+                quoted(property)
+            ),
         }
     }
 }
 
-fn with_attributes(mut b: CommandBuilder<Cmd>, attributes: &Attributes) -> CommandBuilder<Cmd> {
-    for (key, value) in attributes {
-        b = b.attribute(key, Some(value));
+fn written(attributes: &Attributes) -> String {
+    attributes
+        .iter()
+        .map(|(key, value)| match value {
+            Some(value) => format!(" {key}={}", quoted(value)),
+            None => format!(" {key}"),
+        })
+        .collect()
+}
+
+/// A RouterOS string literal: `$` would substitute a variable, a control character end the line.
+fn quoted(value: &str) -> String {
+    let mut literal = String::from('"');
+    for c in value.chars() {
+        match c {
+            '\\' | '"' | '$' | '?' => {
+                literal.push('\\');
+                literal.push(c);
+            }
+            c if c.is_ascii_control() => literal.push_str(&format!("\\{:02X}", u32::from(c))),
+            c => literal.push(c),
+        }
     }
-    b
+    literal.push('"');
+    literal
+}
+
+/// One line in braces: RouterOS runs each line of its input whatever the one before did, but stops
+/// a block at its first refused command and exits non-zero.
+fn script(lines: &[String]) -> String {
+    format!("{{ {} }}\n", lines.join("; "))
 }
 
 /// Removals first: RouterOS refuses a renamed interface's port ("Listen port already used")
@@ -181,20 +236,18 @@ pub(crate) fn commands<T: Table>(plan: &Plan<T::Desired>) -> Vec<Command> {
     removals.chain(adds).chain(updates).collect()
 }
 
-pub async fn send<T: Table>(device: &MikrotikDevice, commands: &[Command]) -> anyhow::Result<()> {
-    for command in commands {
-        execute(device, command.build(T::PATH))
-            .await
-            .context(T::NAME)?;
+pub fn send<T: Table>(device: &Ssh, commands: &[Command]) -> anyhow::Result<()> {
+    if commands.is_empty() {
+        return Ok(());
     }
+    let lines: Vec<String> = commands.iter().map(|c| c.line(T::PATH)).collect();
+    // Without a command the device runs its input, which keeps a private key off the command line.
+    device.run(None, &script(&lines)).context(T::NAME)?;
     Ok(())
 }
 
-pub async fn read<T: Keyed>(
-    device: &MikrotikDevice,
-    ours: &[String],
-) -> anyhow::Result<Vec<Held<T::Desired>>> {
-    footprint::<T>(&print::<T>(device).await?, ours)
+pub fn read<T: Keyed>(device: &Ssh, ours: &[String]) -> anyhow::Result<Vec<Held<T::Desired>>> {
+    footprint::<T>(&print::<T>(device)?, ours)
 }
 
 fn parse_held<T: Keyed>(row: &Row) -> anyhow::Result<Held<T::Desired>> {
@@ -217,11 +270,11 @@ pub(crate) fn footprint<T: Keyed>(
         .collect()
 }
 
-pub async fn read_singleton<T: Singleton>(
-    device: &MikrotikDevice,
+pub fn read_singleton<T: Singleton>(
+    device: &Ssh,
     name: &str,
 ) -> anyhow::Result<Option<Held<T::Desired>>> {
-    let rows = print::<T>(device).await?;
+    let rows = print::<T>(device)?;
     Ok(by_name::<T>(&rows, name)?.map(|(id, row)| Held {
         id,
         value: T::parse(row),
@@ -244,20 +297,21 @@ impl Table for WireguardInterfaces {
     type Desired = DesiredWireguardInterface;
     const PATH: &'static str = "/interface/wireguard";
     const NAME: &'static str = "interface wireguard";
+    const SENSITIVE: bool = true;
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
-        let mut attributes = vec![("name", d.name.clone())];
+        let mut attributes = vec![("name", Some(d.name.clone()))];
         attributes.extend(Self::set_attributes(d));
         attributes
     }
 
     fn set_attributes(d: &Self::Desired) -> Attributes {
         let mut attributes = vec![
-            ("listen-port", d.listen_port.to_string()),
-            ("private-key", d.private_key_b64.expose().to_owned()),
+            ("listen-port", Some(d.listen_port.to_string())),
+            ("private-key", Some(d.private_key_b64.expose().to_owned())),
             ("disabled", yes_no(d.disabled)),
         ];
-        attributes.extend(d.mtu.map(|mtu| ("mtu", mtu.to_string())));
+        attributes.extend(d.mtu.map(|mtu| ("mtu", Some(mtu.to_string()))));
         attributes
     }
 }
@@ -296,20 +350,23 @@ impl Table for WireguardPeers {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("interface", d.interface.clone()),
-            ("comment", d.name.clone()),
-            ("public-key", d.public_key_b64.clone()),
-            ("allowed-address", d.allowed_address.clone()),
+            ("interface", Some(d.interface.clone())),
+            ("comment", Some(d.name.clone())),
+            ("public-key", Some(d.public_key_b64.clone())),
+            ("allowed-address", Some(d.allowed_address.clone())),
             // An empty value clears an endpoint the device holds; omitting it would keep it.
             (
                 "endpoint-address",
-                d.endpoint_address.clone().unwrap_or_default(),
+                Some(d.endpoint_address.clone().unwrap_or_default()),
             ),
             // Peers have no `unset`; RouterOS's default is `0`, and it refuses an empty value.
-            ("endpoint-port", d.endpoint_port.unwrap_or(0).to_string()),
+            (
+                "endpoint-port",
+                Some(d.endpoint_port.unwrap_or(0).to_string()),
+            ),
             (
                 "persistent-keepalive",
-                d.persistent_keepalive.unwrap_or(0).to_string(),
+                Some(d.persistent_keepalive.unwrap_or(0).to_string()),
             ),
             ("disabled", yes_no(d.disabled)),
         ]
@@ -351,8 +408,8 @@ impl Table for IpAddresses {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("address", d.address.clone()),
-            ("interface", d.interface.clone()),
+            ("address", Some(d.address.clone())),
+            ("interface", Some(d.interface.clone())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -380,10 +437,8 @@ impl Keyed for IpAddresses {
     }
 }
 
-pub async fn read_physically_connected_prefixes(
-    device: &MikrotikDevice,
-) -> anyhow::Result<Vec<(String, Ipv4Net)>> {
-    physically_connected(&print::<IpAddresses>(device).await?)
+pub fn read_physically_connected_prefixes(device: &Ssh) -> anyhow::Result<Vec<(String, Ipv4Net)>> {
+    physically_connected(&print::<IpAddresses>(device)?)
 }
 
 fn physically_connected(rows: &[Row]) -> anyhow::Result<Vec<(String, Ipv4Net)>> {
@@ -419,8 +474,8 @@ impl Table for ListMembers {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("list", d.list.clone()),
-            ("interface", d.interface.clone()),
+            ("list", Some(d.list.clone())),
+            ("interface", Some(d.interface.clone())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -457,8 +512,8 @@ impl Table for LoopbackBridge {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("name", d.name.clone()),
-            ("protocol-mode", "none".to_owned()),
+            ("name", Some(d.name.clone())),
+            ("protocol-mode", Some("none".to_owned())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -486,8 +541,8 @@ impl Table for Ipv6Addresses {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         let mut attributes = vec![
-            ("address", d.address.clone()),
-            ("interface", d.interface.clone()),
+            ("address", Some(d.address.clone())),
+            ("interface", Some(d.interface.clone())),
         ];
         attributes.extend(Self::set_attributes(d));
         attributes
@@ -534,7 +589,7 @@ impl Table for OspfInstance {
     const NAME: &'static str = "routing ospf instance";
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
-        let mut attributes = vec![("name", d.name.clone())];
+        let mut attributes = vec![("name", Some(d.name.clone()))];
         attributes.extend(Self::set_attributes(d));
         attributes
     }
@@ -546,9 +601,9 @@ impl Table for OspfInstance {
             ""
         };
         vec![
-            ("version", d.version.to_string()),
-            ("router-id", d.router_id.to_string()),
-            ("redistribute", redistribute.to_owned()),
+            ("version", Some(d.version.to_string())),
+            ("router-id", Some(d.router_id.to_string())),
+            ("redistribute", Some(redistribute.to_owned())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -578,15 +633,15 @@ impl Table for OspfArea {
     const NAME: &'static str = "routing ospf area";
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
-        let mut attributes = vec![("name", d.name.clone())];
+        let mut attributes = vec![("name", Some(d.name.clone()))];
         attributes.extend(Self::set_attributes(d));
         attributes
     }
 
     fn set_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("area-id", d.area_id.clone()),
-            ("instance", d.instance.clone()),
+            ("area-id", Some(d.area_id.clone())),
+            ("instance", Some(d.instance.clone())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -612,10 +667,10 @@ impl Table for BfdConfigurations {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("interfaces", d.interfaces.clone()),
-            ("min-rx", d.min_rx.clone()),
-            ("min-tx", d.min_tx.clone()),
-            ("multiplier", d.multiplier.to_string()),
+            ("interfaces", Some(d.interfaces.clone())),
+            ("min-rx", Some(d.min_rx.clone())),
+            ("min-tx", Some(d.min_tx.clone())),
+            ("multiplier", Some(d.multiplier.to_string())),
         ]
     }
 }
@@ -624,8 +679,8 @@ impl Keyed for BfdConfigurations {
     fn parse(row: &Row, id: &str) -> anyhow::Result<Self::Desired> {
         Ok(DesiredBfdConfiguration {
             interfaces: get_required(row, "interfaces", id)?.to_string(),
-            min_rx: get(row, "min-rx").unwrap_or_default().to_string(),
-            min_tx: get(row, "min-tx").unwrap_or_default().to_string(),
+            min_rx: get_opt_duration(row, "min-rx")?.unwrap_or_default(),
+            min_tx: get_opt_duration(row, "min-tx")?.unwrap_or_default(),
             multiplier: get_opt_u16(row, "multiplier")?.unwrap_or_default(),
         })
     }
@@ -648,18 +703,26 @@ impl Table for OspfInterfaceTemplates {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         let mut attributes = vec![
-            ("interfaces", d.interfaces.clone()),
-            ("area", d.area.clone()),
+            ("interfaces", Some(d.interfaces.clone())),
+            ("area", Some(d.area.clone())),
         ];
-        attributes.extend(d.type_.clone().map(|t| ("type", t)));
-        attributes.extend(d.hello_interval.clone().map(|h| ("hello-interval", h)));
-        attributes.extend(d.dead_interval.clone().map(|dead| ("dead-interval", dead)));
+        attributes.extend(d.type_.clone().map(|t| ("type", Some(t))));
+        attributes.extend(
+            d.hello_interval
+                .clone()
+                .map(|h| ("hello-interval", Some(h))),
+        );
+        attributes.extend(
+            d.dead_interval
+                .clone()
+                .map(|dead| ("dead-interval", Some(dead))),
+        );
         if d.passive {
-            attributes.push(("passive", String::new()));
+            attributes.push(("passive", None));
         }
         attributes.push(("use-bfd", yes_no(d.use_bfd)));
         attributes.push(("disabled", yes_no(d.disabled)));
-        attributes.extend(d.cost.map(|c| ("cost", c.to_string())));
+        attributes.extend(d.cost.map(|c| ("cost", Some(c.to_string()))));
         attributes
     }
 }
@@ -671,10 +734,9 @@ impl Keyed for OspfInterfaceTemplates {
             area: get(row, "area").unwrap_or_default().to_string(),
             type_: get(row, "type").map(str::to_string),
             cost: get_opt_u16(row, "cost")?,
-            hello_interval: get(row, "hello-interval").map(str::to_string),
-            dead_interval: get(row, "dead-interval").map(str::to_string),
-            // A passive row has the key with no value; a plain row has no key.
-            passive: row.contains_key("passive"),
+            hello_interval: get_opt_duration(row, "hello-interval")?,
+            dead_interval: get_opt_duration(row, "dead-interval")?,
+            passive: get_bool_flag(row, "passive"),
             use_bfd: get_bool_flag(row, "use-bfd"),
             disabled: get_bool_flag(row, "disabled"),
         })
@@ -705,8 +767,8 @@ impl Table for BgpNetworks {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("list", d.list.clone()),
-            ("address", d.address.clone()),
+            ("list", Some(d.list.clone())),
+            ("address", Some(d.address.clone())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -742,16 +804,16 @@ impl Table for BgpInstance {
     const NAME: &'static str = "routing bgp instance";
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
-        let mut attributes = vec![("name", d.name.clone())];
+        let mut attributes = vec![("name", Some(d.name.clone()))];
         attributes.extend(Self::set_attributes(d));
         attributes
     }
 
     fn set_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("as", d.as_number.to_string()),
-            ("router-id", d.router_id.to_string()),
-            ("routing-table", d.routing_table.clone()),
+            ("as", Some(d.as_number.to_string())),
+            ("router-id", Some(d.router_id.to_string())),
+            ("routing-table", Some(d.routing_table.clone())),
             ("disabled", yes_no(d.disabled)),
         ]
     }
@@ -781,15 +843,15 @@ impl Table for BgpConnections {
 
     fn add_attributes(d: &Self::Desired) -> Attributes {
         vec![
-            ("name", d.name.clone()),
-            ("instance", d.instance.clone()),
-            ("local.role", d.local_role.clone()),
+            ("name", Some(d.name.clone())),
+            ("instance", Some(d.instance.clone())),
+            ("local.role", Some(d.local_role.clone())),
             ("multihop", yes_no(d.multihop)),
-            ("afi", d.afi.clone()),
-            ("output.network", d.output_network.clone()),
+            ("afi", Some(d.afi.clone())),
+            ("output.network", Some(d.output_network.clone())),
             ("disabled", yes_no(d.disabled)),
-            ("local.address", d.local_address.to_string()),
-            ("remote.address", d.remote_address.to_string()),
+            ("local.address", Some(d.local_address.to_string())),
+            ("remote.address", Some(d.remote_address.to_string())),
         ]
     }
 }
@@ -833,20 +895,107 @@ mod tests {
     fn row(pairs: &[(&str, &str)]) -> Row {
         pairs
             .iter()
-            .map(|(k, v)| (k.to_string(), Some(v.to_string())))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
     }
 
     #[test]
-    fn keepalive_seconds_strips_the_time_unit_suffix() {
-        for written in ["25s", "25"] {
-            let r = row(&[(".id", "*1"), ("persistent-keepalive", written)]);
+    fn a_table_printed_as_json_reads_as_rows_of_text() {
+        let printed = r#"[{".id":"*1","disabled":false,"mtu":1440,"comment":"123","allowed-address":["0.0.0.0/0","::/0"],"client-allowed-address":[],"cleared":null},{".id":"*2"}]"#;
+        let read = rows(&format!("{printed}\r\n")).unwrap();
+        assert_eq!(
+            read,
+            [
+                row(&[
+                    (".id", "*1"),
+                    ("disabled", "false"),
+                    ("mtu", "1440"),
+                    ("comment", "123"),
+                    ("allowed-address", "0.0.0.0/0,::/0"),
+                    ("client-allowed-address", ""),
+                ]),
+                row(&[(".id", "*2")]),
+            ]
+        );
+        assert!(rows("bad parameter show-sensitive (line 1 column 60)").is_err());
+    }
+
+    #[test]
+    fn a_duration_reads_back_as_the_generator_writes_it() {
+        for (printed, read) in [
+            ("00:00:25", "25s"),
+            ("00:01:00", "60s"),
+            ("00:00:00.500", "500ms"),
+            ("00:00:01.500", "1500ms"),
+            ("1d02:00:00", "93600s"),
+            ("2w1d00:00:01.250", "1296001250ms"),
+        ] {
+            let r = row(&[("min-rx", printed)]);
             assert_eq!(
-                get_opt_keepalive_seconds(&r, "persistent-keepalive").unwrap(),
-                Some(25),
-                "{written}"
+                get_opt_duration(&r, "min-rx").unwrap().as_deref(),
+                Some(read),
+                "{printed}"
             );
         }
+        let error = get_opt_duration(&row(&[("min-rx", "25s")]), "min-rx").unwrap_err();
+        assert!(format!("{error:#}").contains("min-rx"), "{error:#}");
+    }
+
+    #[test]
+    fn a_keepalive_reads_as_whole_seconds() {
+        let r = row(&[("persistent-keepalive", "00:00:25")]);
+        assert_eq!(
+            get_opt_keepalive_seconds(&r, "persistent-keepalive").unwrap(),
+            Some(25)
+        );
+    }
+
+    #[test]
+    fn a_print_shows_secrets_only_where_asked_and_keeps_a_durations_milliseconds() {
+        for sensitive in [false, true] {
+            let command = print_command("/routing/bfd/configuration", sensitive);
+            assert!(
+                command.contains("[/routing/bfd/configuration/print detail")
+                    && command.contains(":tostr")
+                    && command.contains("options=json.no-string-conversion"),
+                "{command}"
+            );
+            assert_eq!(command.contains("show-sensitive"), sensitive, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_command_is_one_cli_line_with_every_value_quoted() {
+        let path = "/interface/wireguard/peers";
+        let attributes = vec![
+            ("comment", Some("a\"b\\c$d?e\nf".to_owned())),
+            ("endpoint-address", Some(String::new())),
+            ("passive", None),
+        ];
+        assert_eq!(
+            Command::Add(attributes.clone()).line(path),
+            r#"/interface/wireguard/peers/add comment="a\"b\\c\$d\?e\0Af" endpoint-address="" passive"#
+        );
+        assert_eq!(
+            Command::Set("*1".to_owned(), attributes[1..].to_vec()).line(path),
+            r#"/interface/wireguard/peers/set numbers="*1" endpoint-address="" passive"#
+        );
+        assert_eq!(
+            Command::Remove("*1".to_owned()).line(path),
+            r#"/interface/wireguard/peers/remove numbers="*1""#
+        );
+        assert_eq!(
+            Command::Unset("*1".to_owned(), "passive").line(path),
+            r#"/interface/wireguard/peers/unset numbers="*1" value-name="passive""#
+        );
+    }
+
+    #[test]
+    fn a_tables_commands_go_as_one_line() {
+        assert_eq!(
+            script(&["/a/remove numbers=\"*1\"".to_owned(), "/a/add".to_owned()]),
+            "{ /a/remove numbers=\"*1\"; /a/add }\n"
+        );
     }
 
     #[test]
@@ -864,7 +1013,7 @@ mod tests {
         assert!(!iface.disabled);
         assert_eq!(iface.mtu, None);
 
-        r.insert("mtu".to_string(), Some("1420".to_string()));
+        r.insert("mtu".to_string(), "1420".to_string());
         assert_eq!(
             WireguardInterfaces::parse(&r, "*1").unwrap().mtu,
             Some(1420)
@@ -893,7 +1042,7 @@ mod tests {
         ]);
         assert!(!OspfInterfaceTemplates::parse(&r, "*1").unwrap().passive);
 
-        r.insert("passive".to_string(), None);
+        r.insert("passive".to_string(), "true".to_string());
         assert!(OspfInterfaceTemplates::parse(&r, "*1").unwrap().passive);
     }
 
@@ -912,7 +1061,7 @@ mod tests {
         let settings = Ipv6Addresses::set_attributes(&ipv6_address("3fff::1/128", None));
         assert!(settings.iter().all(|(key, _)| *key != "auto-link-local"));
         let settings = Ipv6Addresses::set_attributes(&ipv6_address("fe80::1/64", Some(false)));
-        assert!(settings.contains(&("auto-link-local", "no".to_owned())));
+        assert!(settings.contains(&("auto-link-local", Some("no".to_owned()))));
     }
 
     #[test]
@@ -949,24 +1098,13 @@ mod tests {
         assert_eq!(c.afi, "ip");
     }
 
-    /// One API word: a one-byte length, then the word.
-    fn sends_word(cmd: CommandBuilder<Cmd>, word: &str) -> bool {
-        let mut encoded = vec![u8::try_from(word.len()).unwrap()];
-        encoded.extend_from_slice(word.as_bytes());
-        cmd.build()
-            .data()
-            .windows(encoded.len())
-            .any(|w| w == encoded)
-    }
-
     #[test]
-    fn passive_ospf_template_sends_the_valueless_passive_word() {
+    fn passive_ospf_template_writes_the_valueless_passive_flag() {
         let d = template("router-lo", true);
-        let path = OspfInterfaceTemplates::PATH;
-        let add = Command::Add(OspfInterfaceTemplates::add_attributes(&d));
-        assert!(sends_word(add.build(path), "=passive="));
-        let set = Command::Set("*1".to_owned(), OspfInterfaceTemplates::set_attributes(&d));
-        assert!(sends_word(set.build(path), "=passive="));
+        let add = OspfInterfaceTemplates::add_attributes(&d);
+        assert!(add.contains(&("passive", None)));
+        let set = OspfInterfaceTemplates::set_attributes(&d);
+        assert!(set.contains(&("passive", None)));
     }
 
     #[test]
@@ -981,44 +1119,25 @@ mod tests {
             persistent_keepalive: None,
             disabled: false,
         };
-        let set = Command::Set("*1".to_owned(), WireguardPeers::set_attributes(&d));
-        for word in [
-            "=endpoint-address=",
-            "=endpoint-port=0",
-            "=persistent-keepalive=0",
+        let set = WireguardPeers::set_attributes(&d);
+        for attribute in [
+            ("endpoint-address", Some(String::new())),
+            ("endpoint-port", Some("0".to_owned())),
+            ("persistent-keepalive", Some("0".to_owned())),
         ] {
-            assert!(sends_word(set.build(WireguardPeers::PATH), word), "{word}");
+            assert!(set.contains(&attribute), "{attribute:?}");
         }
     }
 
     #[test]
     fn a_peer_value_written_as_zero_reads_back_as_none() {
-        for (key, written) in [
-            ("endpoint-port", "0"),
-            ("persistent-keepalive", "0"),
-            ("persistent-keepalive", "0s"),
-        ] {
+        for (key, written) in [("endpoint-port", "0"), ("persistent-keepalive", "00:00:00")] {
             let r = row(&[(".id", "*1"), ("interface", "mesh-a"), (key, written)]);
             let peer = WireguardPeers::parse(&r, "*1").unwrap();
             assert_eq!(
                 (peer.endpoint_port, peer.persistent_keepalive),
                 (None, None),
                 "{key}={written}"
-            );
-        }
-    }
-
-    #[test]
-    fn passive_is_cleared_by_unset_on_numbers() {
-        let unset = Command::Unset("*1".to_owned(), "passive");
-        for word in [
-            "/routing/ospf/interface-template/unset",
-            "=numbers=*1",
-            "=value-name=passive",
-        ] {
-            assert!(
-                sends_word(unset.build(OspfInterfaceTemplates::PATH), word),
-                "{word}"
             );
         }
     }
@@ -1250,12 +1369,12 @@ mod tests {
     fn updated<T: Singleton>(name: &str, desired: &T::Desired) -> T::Desired {
         let mut updated = row(&[("name", name)]);
         for (key, value) in T::set_attributes(desired) {
-            let read_back = match value.as_str() {
-                "yes" => "true".to_owned(),
-                "no" => "false".to_owned(),
-                _ => value,
+            let read_back = match value.as_deref() {
+                Some("yes") => "true".to_owned(),
+                Some("no") => "false".to_owned(),
+                _ => value.unwrap_or_default(),
             };
-            updated.insert(key.to_owned(), Some(read_back));
+            updated.insert(key.to_owned(), read_back);
         }
         T::parse(&updated)
     }

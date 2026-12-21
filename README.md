@@ -82,5 +82,5 @@ cargo deny --locked check licenses bans sources
 The Release PR workflow (Actions, then Release PR) opens the release commit, which moves
 `Cargo.toml`'s `version` and regenerates `CHANGELOG.md`. Merging it builds
 `slipmesh-routeros-linux-{amd64,arm64}`, tags the commit and attaches them with a `SHA256SUMS` to
-the GitHub Release. Every other push and pull request only checks. Release lines, versions and the
-steps are in [docs/RELEASING.md](docs/RELEASING.md).
+the GitHub Release. Every other push and pull request only checks. Versions and the steps are in
+[docs/RELEASING.md](docs/RELEASING.md).

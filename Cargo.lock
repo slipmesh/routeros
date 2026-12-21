@@ -370,19 +370,15 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 name = "routeros"
 version = "1.15.0-rc.0+sm.2"
 dependencies = [
- "anstream",
- "anstyle",
  "anyhow",
  "clap",
  "serde_json",
  "sliplib-config",
  "sliplib-mesh",
  "sliplib-net",
- "sliplib-runtime",
  "sliplib-secrets",
  "sliplib-tool",
  "sliplib-yaml",
- "tempfile",
  "tracing",
 ]
 
@@ -548,6 +544,8 @@ dependencies = [
  "sliplib-config",
  "sliplib-mesh",
  "sliplib-runtime",
+ "sliplib-secrets",
+ "tempfile",
  "thiserror",
  "tracing",
 ]

@@ -13,14 +13,16 @@
 ## Layout
 
 - One binary crate. Every module but `main.rs` opens with a `//!` comment saying its role.
+  `main.rs` hands `sliplib_tool::main` the platform and `run::converge`: the command line, reading
+  the files, the loop over nodes and the output are sliplib's.
 - The logic that decides anything is in modules that take and return plain values: `config` (what
-  the device should look like), `diff` (the plan per table), `sanitize` and `cli`. The
+  the device should look like) and `diff` (the plan per table). The
   exceptions are `mikrotik`, which decides what a row read from the device means, which rows are
   this tool's and which console lines a plan becomes, and `converge`'s report, which counts the plan
   and records its lines.
 - I/O stays in thin shims whose inputs and outputs are exactly what those modules take and give:
-  `sliplib_tool::ssh` reaches the device, `mikrotik` reads and writes its tables, `slipmesh` reads the files,
-  `run` is the pipeline of one run and `converge` the order the tables are applied in.
+  `sliplib_tool::ssh` reaches the device, `mikrotik` reads and writes its tables, `run` converges
+  one node and `converge` is the order the tables are applied in.
 - The mesh's config types and our other crates come from `sliplib`, by release tag; there is no
   local copy of their schema.
 
@@ -29,8 +31,8 @@
 - The device is reached by `ssh` under its node's name and authenticates by the ssh
   configuration; a value written to it goes on `ssh`'s standard input, never on its command line,
   where a process listing would show it.
-- The peer endpoint host is the one string allow-listed by `sanitize` before it reaches a RouterOS
-  command attribute; names reach the device as the config's own checks leave them.
+- A peer endpoint's host is checked by `sliplib_mesh::addressing::split_endpoint` before it reaches
+  the device; names reach the device as the config's own checks leave them.
 - A `--check` run does every read and every diff; only the writes are gated on it.
 
 ## Naming
@@ -39,7 +41,6 @@
 - A new test is named for the behaviour it pins, as a sentence:
   `a_dialed_peer_takes_the_keepalive_its_entry_sets_and_none_for_zero_or_unset`. Older tests with
   short names keep them.
-- `///` on a field of `Cli` is its `--help` text, so it says what the flag does.
 
 ## Error handling
 
@@ -48,7 +49,7 @@
   `config::desired_state`'s checks run after the first read from the device and before any write.
   An error stops the run; tables already applied by then stay applied, since each table is written
   as it is reached.
-- A new error names what it is about - the file, the variable, the node, the table row; an error
+- A new error names what it is about - the file, the node, the table row; an error
   from the device names its table. Most are built with `anyhow!`/`ensure!`, a source error added as
   text (`map_err(|e| anyhow!("…: {e}"))`); some add it as a cause with `.context(...)`.
 - Two things are skipped without stopping the run: a value read back from the device that is
@@ -62,15 +63,14 @@
 ## Tests
 
 - Tests sit in `#[cfg(test)]` modules at the end of the file they test: `mod tests` in most; in
-  `diff.rs` one named module per keyed table and a shared `singleton_tests`;
-  `validate_endpoint_tests` in `sanitize.rs`.
-  `tests/cli.rs` runs the binary as a caller does.
+  `diff.rs` one named module per keyed table and a shared `singleton_tests`.
+  `tests/cli.rs` runs the binary as a caller does, on `sliplib_tool::test_support::TwoNodes`.
 - A test pins behaviour of this repository's code, not another crate's or anything that holds by
   construction. A unit test pins what an error names, not its wording; `tests/cli.rs` pins the log
   lines a caller sees, wording included, since that output is the binary's interface - and with
   them the operating system's text for a missing file.
-- WireGuard keys in fixtures come from `test_support`, addresses and names from the documentation
-  ranges; nothing is taken from a live config.
+- WireGuard keys in fixtures come from `sliplib_secrets::wireguard::fixture_key`, addresses and
+  names from the documentation ranges; nothing is taken from a live config.
 - Before a pull request, run `cargo mutants` on the changed code; what it may skip is listed with
   the reason in [`.cargo/mutants.toml`](../.cargo/mutants.toml). What reaches the device has no
   unit test: reading a table and sending its commands in `mikrotik`, the steps in `converge`, and

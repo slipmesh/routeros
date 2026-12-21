@@ -8,10 +8,10 @@ use crate::diff::{
     DesiredOspfInstance, DesiredOspfInterfaceTemplate, DesiredWireguardInterface,
     DesiredWireguardPeer,
 };
-use crate::sanitize::validate_endpoint;
 use sliplib_config::Prefix;
 use sliplib_config::awg::{AwgConfig, PeerEntry};
 use sliplib_config::router::{ROUTER_LOOPBACK, RouterConfig};
+use sliplib_mesh::addressing::split_endpoint;
 use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
 use std::collections::BTreeSet;
 
@@ -95,17 +95,6 @@ fn push_addresses(
     }
 }
 
-fn parse_endpoint(endpoint: &str) -> anyhow::Result<(String, u16)> {
-    let (host, port) = endpoint
-        .rsplit_once(':')
-        .ok_or_else(|| anyhow::anyhow!("{endpoint:?} is not \"host:port\""))?;
-    validate_endpoint(host)?;
-    let port: u16 = port
-        .parse()
-        .map_err(|e| anyhow::anyhow!("{endpoint:?}: invalid port: {e}"))?;
-    Ok((host.to_string(), port))
-}
-
 pub fn desired_state(
     awg: &AwgConfig,
     router: &RouterConfig,
@@ -154,9 +143,9 @@ pub fn desired_state(
         for peer in &iface.peers {
             let (endpoint_address, endpoint_port, persistent_keepalive) = match &peer.endpoint {
                 Some(endpoint) => {
-                    let (host, port) = parse_endpoint(endpoint)?;
+                    let (host, port) = split_endpoint(endpoint)?;
                     let keepalive = keepalive_seconds(peer);
-                    (Some(host), Some(port), keepalive)
+                    (Some(host.to_owned()), Some(port), keepalive)
                 }
                 // NAT'd peer with no reachable endpoint: no Endpoint/PersistentKeepalive, wait for
                 // it to initiate the handshake and roam in.
@@ -319,10 +308,10 @@ pub fn desired_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::wg_key;
     use sliplib_config::awg::{InterfaceEntry, PeerEntry};
     use sliplib_config::router::{BgpPeerEntry, NodeIdentity, OspfSettings};
     use sliplib_config::v2::network::InterfacePrefix;
+    use sliplib_secrets::wireguard::fixture_key;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     fn connected(list: &[(&str, &str)]) -> Vec<(String, Ipv4Net)> {
@@ -361,7 +350,7 @@ mod tests {
             name: name.to_string(),
             listen_port: port,
             addresses: vec![],
-            private_key: wg_key("own").into(),
+            private_key: fixture_key("own").into(),
             obfuscation: Default::default(),
             mtu: None,
             fwmark: None,
@@ -378,7 +367,7 @@ mod tests {
 
     fn peer(key_label: &str, endpoint: Option<&str>) -> PeerEntry {
         PeerEntry {
-            public_key: wg_key(key_label),
+            public_key: fixture_key(key_label),
             name: Some(key_label.to_owned()),
             endpoint: endpoint.map(str::to_string),
             allowed_ips: None,
@@ -509,12 +498,12 @@ mod tests {
         assert_eq!(state.wireguard_interfaces[0].listen_port, 51820);
         assert_eq!(
             state.wireguard_interfaces[0].private_key_b64.expose(),
-            wg_key("own")
+            fixture_key("own")
         );
 
         assert_eq!(state.wireguard_peers.len(), 1);
         let p = &state.wireguard_peers[0];
-        assert_eq!(p.public_key_b64, wg_key("east-pub"));
+        assert_eq!(p.public_key_b64, fixture_key("east-pub"));
         assert_eq!(p.name, "east-pub");
         assert_eq!(p.endpoint_address, Some("east.example.com".to_string()));
         assert_eq!(p.endpoint_port, Some(51820));
@@ -656,6 +645,18 @@ mod tests {
         assert_eq!(
             state.wireguard_peers[0].allowed_address,
             "198.51.100.0/24,2001:db8::/32"
+        );
+    }
+
+    #[test]
+    fn an_ipv6_endpoint_is_written_without_its_brackets() {
+        let mut i = iface("mesh-2", 51820);
+        i.peers.push(peer("east-pub", Some("[2001:db8::1]:51820")));
+        let state = desired_state(&awg_config(vec![i]), &router_config(), &[]).unwrap();
+        let p = &state.wireguard_peers[0];
+        assert_eq!(
+            (p.endpoint_address.as_deref(), p.endpoint_port),
+            (Some("2001:db8::1"), Some(51820))
         );
     }
 

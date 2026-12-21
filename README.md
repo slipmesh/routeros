@@ -10,16 +10,19 @@ exits.
 ## Usage
 
 ```sh
-slipmesh-routeros --node=router1 [--check] [--diff] --in mesh.yaml secrets.yaml
+slipmesh-routeros apply --in mesh.yaml secrets.yaml [--node router1]... [--check] [--diff] [--user ops]
 ```
 
-- `--node` - the device's node in the files, a node of `platform: routeros`.
+- `--node` - a node to converge, of `platform: routeros`; may be repeated. Without it, every node of
+  `routeros`, one after the other; the first failure stops the run.
 - `--in` - the files of `slipmesh.yaml` as plain text, one or several, laid over each other as
   sliplib's
   [several files](https://github.com/slipmesh/sliplib/blob/main/docs/slipmesh-yaml.md#several-files)
   says. They hold every node's private key: decrypt them for the run and remove the plaintext after.
 - `--check` - compute the diff but don't apply it to the device.
-- `--diff` - print the computed add/update/remove plan to stdout (works with or without `--check`).
+- `--diff` - print each node's add/update/remove plan to stdout under its name (works with or
+  without `--check`).
+- `--user` - the device user to log in as, over the one the ssh configuration gives the node.
 
 Requires:
 
@@ -28,8 +31,9 @@ Requires:
   fatal error before the device is touched. A `template`, `patch` or `vars` document aimed at
   `routeros` is refused.
 - RouterOS 7.21 or later.
-- `ssh <node>` reaching the device without a prompt: the tool runs `ssh -o BatchMode=yes -- <node>`,
-  so the address, user, port and key come from the ssh configuration (`~/.ssh/config`) and an
+- `ssh <node>` reaching the device without a prompt: the tool runs
+  `ssh -o BatchMode=yes [-l <user>] -- <node>`, so the address, user, port and key come from the
+  ssh configuration (`~/.ssh/config`) and an
   agent or key file, and the device's host key must already be known.
 - A device user whose group has the `ssh`, `read`, `write` and `sensitive` policies; without
   `sensitive` the device hides the WireGuard private keys it holds.

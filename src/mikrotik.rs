@@ -892,7 +892,8 @@ impl Keyed for BgpConnections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{held, wg_key};
+    use crate::test_support::held;
+    use sliplib_secrets::wireguard::fixture_key;
 
     fn row(pairs: &[(&str, &str)]) -> Row {
         pairs
@@ -925,7 +926,7 @@ mod tests {
         let message = "bad parameter show-sensitive (line 1 column 60)";
         let error = format!("{:#}", rows(message).unwrap_err());
         assert!(error.contains(message), "{error}");
-        let key = wg_key("own");
+        let key = fixture_key("own");
         for printed in [
             format!(r#"{{"private-key":"{key}"}}"#),
             format!(r#"warning: x [{{"private-key":"{key}"}}]"#),
@@ -1128,7 +1129,7 @@ mod tests {
         let d = DesiredWireguardPeer {
             interface: "mesh-a".to_string(),
             name: "node-a".to_string(),
-            public_key_b64: wg_key("node-a"),
+            public_key_b64: fixture_key("node-a"),
             allowed_address: "0.0.0.0/0".to_string(),
             endpoint_address: None,
             endpoint_port: None,

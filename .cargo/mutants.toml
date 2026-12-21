@@ -3,10 +3,12 @@
 # a read keeps and which commands a plan becomes are decided apart from it, and tested.
 # The attribute lists below are the same kind of shim: only a device tells a right list from a
 # wrong one. The lists a test reaches are not excluded.
-# `converge`'s steps and `run` are the order the tables are read and written in, against the device.
+# `converge`'s steps and `run` are the order the tables are read and written in, against the device;
+# `run::converge` is one node's run against it.
 exclude_re = [
     "src/mikrotik.rs:.*replace (print|send|read|read_singleton|read_physically_connected_prefixes) -> ",
     "src/mikrotik.rs:.*replace <impl Table for (WireguardInterfaces|IpAddresses|ListMembers|BgpNetworks)>::(add|set)_attributes -> ",
     "src/mikrotik.rs:.*replace <impl Table for (Ipv6Addresses|LoopbackBridge|OspfInstance|OspfArea|BfdConfigurations|BgpInstance|BgpConnections)>::add_attributes -> ",
     "src/converge.rs:.*replace (run|step|singleton_step|write) -> ",
+    "src/run.rs:.*replace converge -> ",
 ]

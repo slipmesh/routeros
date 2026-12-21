@@ -7,28 +7,28 @@
 - `cargo clippy --all-targets --all-features -- -D warnings` with [`clippy.toml`](../clippy.toml);
   the shared CI workflow runs it with `-D warnings`, so a warning fails CI.
 - `cargo deny --locked check licenses bans sources` against [`deny.toml`](../deny.toml): the binary
-  is AGPL-3.0-only, so every dependency's licence has to be one that can ship under it.
+  is MIT OR Apache-2.0, so every dependency's licence has to be one that can ship under both.
 - Markdown follows [`.markdownlint-cli2.jsonc`](../.markdownlint-cli2.jsonc).
 
 ## Layout
 
 - One binary crate. Every module but `main.rs` opens with a `//!` comment saying its role.
 - The logic that decides anything is in modules that take and return plain values: `config` (what
-  the device should look like), `diff` (the plan per table), `sanitize`, `cli`, and
-  `credentials::from_lookup`; `credentials::from_env` hands it the process environment. The
-  exceptions are `mikrotik`'s tables, which decide what a row read from the device means, which
-  rows are this tool's and which commands a plan becomes, and `converge`'s report, which counts
-  the plan and records its lines.
+  the device should look like), `diff` (the plan per table), `sanitize` and `cli`. The
+  exceptions are `mikrotik`, which decides what a row read from the device means, which rows are
+  this tool's and which console lines a plan becomes, and `converge`'s report, which counts the plan
+  and records its lines.
 - I/O stays in thin shims whose inputs and outputs are exactly what those modules take and give:
-  `mikrotik` talks to the device, `slipmesh` reads the files, `run` is the pipeline of one run and
-  `converge` the order the tables are applied in.
+  `sliplib_tool::ssh` reaches the device, `mikrotik` reads and writes its tables, `slipmesh` reads the files,
+  `run` is the pipeline of one run and `converge` the order the tables are applied in.
 - The mesh's config types and our other crates come from `sliplib`, by release tag; there is no
   local copy of their schema.
 
 ## Behaviour every change keeps
 
-- The router's credentials come from the environment, never from a command-line flag, where a
-  process listing would show them.
+- The device is reached by `ssh` under its node's name and authenticates by the ssh
+  configuration; a value written to it goes on `ssh`'s standard input, never on its command line,
+  where a process listing would show it.
 - The peer endpoint host is the one string allow-listed by `sanitize` before it reaches a RouterOS
   command attribute; names reach the device as the config's own checks leave them.
 - A `--check` run does every read and every diff; only the writes are gated on it.
@@ -44,7 +44,7 @@
 ## Error handling
 
 - `anyhow::Result` throughout: this is a binary, and the error ends as one logged chain.
-- The file is parsed and the credentials read before the device is connected to;
+- The file is parsed before the device is reached;
   `config::desired_state`'s checks run after the first read from the device and before any write.
   An error stops the run; tables already applied by then stay applied, since each table is written
   as it is reached.
@@ -79,6 +79,6 @@
 ## Comments
 
 A new or changed comment says only why the code has to be that way - an external constraint or a
-non-obvious consequence, including how RouterOS or the device's API behaves - and tells no history
+non-obvious consequence, including how RouterOS or the device's console behaves - and tells no history
 of how the code got here and points at no file or function in another repository; the code says
 what it does.

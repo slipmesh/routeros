@@ -52,7 +52,7 @@ nodes:
     )
 }
 
-/// A run for `node` on `network()`, with no device to reach.
+/// A run for `node` on `network()`, with no `ssh` to reach a device with.
 fn run_for(name: &str, node: &str) -> (bool, String) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -62,8 +62,7 @@ fn run_for(name: &str, node: &str) -> (bool, String) {
         .args(["--node", node, "--in"])
         .arg(&config)
         .env_remove("RUST_LOG")
-        .env_remove("SLIPMESH_ROUTEROS_HOST")
-        .env_remove("SLIPMESH_ROUTEROS_USERNAME")
+        .env("PATH", &dir)
         .output()
         .unwrap();
     (
@@ -73,10 +72,10 @@ fn run_for(name: &str, node: &str) -> (bool, String) {
 }
 
 #[test]
-fn a_valid_file_is_read_and_the_run_stops_at_the_device_it_has_no_credentials_for() {
+fn a_valid_file_is_read_and_the_run_stops_at_the_device_it_cannot_reach() {
     let (success, log) = run_for("valid", "router1");
     assert!(!success, "{log}");
-    assert!(log.contains("SLIPMESH_ROUTEROS_HOST is not set"), "{log}");
+    assert!(log.contains("failed to run ssh"), "{log}");
     assert!(!log.contains("failed to read the node's configs"), "{log}");
 }
 
@@ -85,5 +84,5 @@ fn a_node_of_talos_is_refused_naming_its_platform_before_the_device() {
     let (success, log) = run_for("talos-node", "node-a");
     assert!(!success, "{log}");
     assert!(log.contains("node-a") && log.contains("talos"), "{log}");
-    assert!(!log.contains("SLIPMESH_ROUTEROS_HOST"), "{log}");
+    assert!(!log.contains("ssh"), "{log}");
 }

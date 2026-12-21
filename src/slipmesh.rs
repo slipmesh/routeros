@@ -5,31 +5,12 @@
 use sliplib_config::v2::{File, Platform};
 use sliplib_mesh::Mesh;
 use sliplib_mesh::render::{NodeConfigs, node_configs};
-use sliplib_yaml::Mapping;
 use std::path::PathBuf;
-
-/// `routeros` has no settings.
-fn no_settings(files: &File) -> anyhow::Result<()> {
-    let Some(document) = files.platform(Platform::RouterOS) else {
-        return Ok(());
-    };
-    let body: Mapping = document.read()?;
-    if let Some((key, _)) = body.into_iter().next() {
-        let key = sliplib_yaml::to_string(&key)?;
-        anyhow::bail!(
-            "{}: `routeros` has no settings, and this one holds `{}` - take it out",
-            document.place(),
-            key.trim_end()
-        );
-    }
-    Ok(())
-}
 
 /// The configs of `node`, a node of `routeros`: this tool configures no other. A refusal names its
 /// file once; one about the node or a secret its configs need names the node or link.
 pub fn read_node(inputs: &[PathBuf], node: &str) -> anyhow::Result<NodeConfigs> {
     let files = File::open(inputs)?;
-    no_settings(&files)?;
     let network = Mesh::of(&files)?;
     network.node_on(node, Platform::RouterOS)?;
     Ok(node_configs(&network, node)?)
@@ -174,34 +155,5 @@ nodes:
             err.contains("nogroup") && err.matches(&path).count() == 1,
             "{err}"
         );
-    }
-
-    #[test]
-    fn a_key_in_the_platform_document_of_routeros_is_refused() {
-        let with_settings = format!(
-            "{}---\nslipmesh: {{kind: platform, platform: routeros}}\nmetrics: {{}}\n",
-            fixture()
-        );
-        let file = written(&with_settings);
-        let path = file.path();
-        let err = format!(
-            "{:#}",
-            read_node(std::slice::from_ref(&path), "router1")
-                .err()
-                .unwrap()
-        );
-        let line = fixture().lines().count() + 2;
-        assert_eq!(
-            err,
-            format!(
-                "the `kind: platform` document at line {line} of {}: `routeros` has no settings, \
-                 and this one holds `metrics` - take it out",
-                path.display()
-            )
-        );
-        // Without the key, the document stands.
-        let without = with_settings.replace("metrics: {}\n", "");
-        let file = written(&without);
-        read_node(&[file.path()], "router1").unwrap();
     }
 }

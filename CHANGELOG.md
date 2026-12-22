@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-22
+
+### Added ✨
+
+- Plan every node before writing any (#144)
+
+### Fixed 🐛
+
+- Leave the device's dynamic rows out of what the tool owns (#143)
+
 ## [2.0.0] - 2026-12-22
 
 ### Breaking changes 💥

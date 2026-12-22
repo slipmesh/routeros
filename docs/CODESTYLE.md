@@ -32,8 +32,7 @@
 - The device is reached by `ssh` under its node's name and authenticates by the ssh
   configuration; a value written to it goes on `ssh`'s standard input, never on its command line,
   where a process listing would show it.
-- A peer endpoint's host is checked by `sliplib_mesh::addressing::split_endpoint` before it reaches
-  the device; names reach the device as the config's own checks leave them.
+- A value reaches the device as a quoted RouterOS literal, and as the config's own checks leave it.
 - A `--check` run does every read and every diff; only the writes are gated on it.
 
 ## Naming

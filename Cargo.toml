@@ -16,11 +16,11 @@ path = "src/main.rs"
 [dependencies]
 # Ours, from a release tag: sliplib is not published to crates.io.
 # slipmesh.yaml and a node's configs, computed from it.
-sliplib-config = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0" }
-sliplib-mesh = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0" }
-sliplib-net = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0" }
-sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0" }
-sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0" }
+sliplib-config = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0" }
+sliplib-mesh = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0" }
+sliplib-net = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0" }
+sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0" }
+sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0" }
 
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["cargo"] }
@@ -28,6 +28,6 @@ serde_json = "1.0.157"
 tracing = "0.1.45"
 
 [dev-dependencies]
-sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0" }
-sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0", features = ["test-support"] }
-sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.43.0", features = ["test-support"] }
+sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0" }
+sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0", features = ["test-support"] }
+sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.44.0", features = ["test-support"] }

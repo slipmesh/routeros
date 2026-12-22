@@ -243,9 +243,9 @@ mod tests {
         let mut new = crate::test_support::iface("mesh-new", 51821);
         new.peers.push(sliplib_config::awg::PeerEntry {
             public_key: fixture_key("peer"),
-            name: Some("peer".to_owned()),
+            name: "peer".to_owned(),
             endpoint: None,
-            allowed_ips: None,
+            allowed_ips: vec![],
             persistent_keepalive: None,
         });
         let awg = crate::test_support::awg_config(vec![new]);

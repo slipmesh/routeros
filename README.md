@@ -7,6 +7,23 @@ the system's `ssh`, reading each table as JSON and writing it with console comma
 Kubernetes: run it by hand, from cron or a systemd timer. It reads the files once, converges and
 exits.
 
+## Install
+
+Binary from a release, amd64 or arm64:
+
+```sh
+gh release download <tag> --repo slipmesh/routeros --pattern slipmesh-routeros-linux-amd64 --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+install -D -m 0755 slipmesh-routeros-linux-amd64 "$HOME/.local/bin/slipmesh-routeros"
+```
+
+On arm64, `arm64` takes the place of `amd64`; the tags are listed on the
+[Releases](https://github.com/slipmesh/routeros/releases) page. Or build it for the host:
+
+```sh
+cargo install --locked --git https://github.com/slipmesh/routeros --tag <tag> routeros
+```
+
 ## Usage
 
 ```sh

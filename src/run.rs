@@ -6,7 +6,6 @@ use crate::converge;
 use anyhow::Context;
 use sliplib_mesh::render::NodeConfigs;
 use sliplib_secrets::mask::Masker;
-use sliplib_tool::ssh::Ssh;
 use sliplib_tool::{Converged, Targets};
 
 /// The device may print back a value it was sent.
@@ -20,7 +19,7 @@ fn writes(targets: &Targets) -> bool {
 
 /// One node: its device reached as `ssh <node>`, read, diffed and, unless `--check`, written.
 pub fn converge(targets: &Targets, node: &str, configs: NodeConfigs) -> anyhow::Result<Converged> {
-    let device = Ssh::new(node, targets.user.as_deref());
+    let device = targets.ssh(node);
     let converged = || {
         let physically_connected = crate::mikrotik::read_physically_connected_prefixes(&device)
             .context("failed to read physically-connected prefixes from the device")?;

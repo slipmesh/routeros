@@ -1,88 +1,78 @@
-//! The binary as a caller sees it: its exit status and what it logs.
+//! The binary as a caller sees it: its command line, its exit status and what it logs.
 
+use sliplib_config::v2::Platform;
+use sliplib_secrets::wireguard::fixture_key;
+use sliplib_tool::test_support::{TwoNodes, Written, written};
 use std::path::Path;
 use std::process::Command;
 
-#[test]
-fn a_failed_run_exits_nonzero_and_logs_the_whole_error_chain() {
-    let config = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("no-such-dir")
-        .join("slipmesh.yaml");
+/// `node-b` and `node-c` of `routeros`, both dialling `node-a`, of `talos`.
+fn network() -> Written {
+    let node_c = format!(
+        "  node-c: {{platform: routeros, node_id: 0.0.0.3, underlay: {{wan: {{}}}}, \
+         wireguard: {{private_key: \"{}\"}}}}",
+        fixture_key("node-c")
+    );
+    let network = TwoNodes {
+        nodes: &node_c,
+        links: "    a-c: {type: wireguard, ends: {node-a: {}, node-c: {}}, wireguard: {port: 51821}}",
+        ..Default::default()
+    };
+    written(&network.text(Platform::RouterOS))
+}
+
+/// A run of `args`, with no `ssh` to reach a device with.
+fn run(args: &[&str], file: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_slipmesh-routeros"))
-        .args(["--node", "node-a", "--in"])
-        .arg(&config)
+        .args(args)
+        .arg("--in")
+        .arg(file)
         .env_remove("RUST_LOG")
+        .env("PATH", file.parent().unwrap())
         .output()
         .unwrap();
+    let log =
+        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap();
+    (output.status.success(), log)
+}
 
-    assert!(!output.status.success(), "{:?}", output.status);
-    let log = String::from_utf8(output.stdout).unwrap();
-    assert!(log.contains("routeros failed"), "{log}");
-    assert_eq!(
-        log.matches("failed to read the node's configs").count(),
-        1,
-        "{log}"
-    );
-    assert_eq!(log.matches(&*config.to_string_lossy()).count(), 1, "{log}");
+#[test]
+fn a_failed_run_exits_nonzero_and_logs_the_whole_error_chain_naming_the_file_once() {
+    let missing = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("no-such-dir")
+        .join("slipmesh.yaml");
+    let (success, log) = run(&["apply"], &missing);
+    assert!(!success, "{log}");
+    assert!(log.contains("slipmesh-routeros failed"), "{log}");
+    assert_eq!(log.matches(&*missing.to_string_lossy()).count(), 1, "{log}");
     assert!(log.contains("No such file or directory"), "{log}");
 }
 
-/// A file of format version 2 in which `router1`, of `routeros`, dials `node-a`, of `talos`. Every
-/// key is generated here.
-fn network() -> String {
-    let key = || {
-        sliplib_secrets::wireguard::PrivateKey::generate()
-            .expose()
-            .to_owned()
-    };
-    format!(
-        r#"slipmesh: {{kind: network, version: 2, revision: 1}}
-addressing: {{loopback: {{ipv4: 198.51.100.0/25, ipv6: "3fff::/64"}}}}
-routing: {{bgp: {{as: 64496}}}}
-mesh:
-  interface_prefix: mesh-
-  links:
-    a-r1: {{type: wireguard, ends: {{node-a: {{}}, router1: {{}}}}, wireguard: {{port: 51820}}}}
-nodes:
-  node-a: {{platform: talos, node_id: 0.0.0.1, underlay: {{wan: {{endpoint: {{ipv4: 192.0.2.10}}}}}}, wireguard: {{private_key: "{a}"}}}}
-  router1: {{platform: routeros, node_id: 0.0.0.2, underlay: {{wan: {{}}}}, wireguard: {{private_key: "{r}"}}}}
-"#,
-        a = key(),
-        r = key(),
-    )
-}
-
-/// A run for `node` on `network()`, with no `ssh` to reach a device with.
-fn run_for(name: &str, node: &str) -> (bool, String) {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let config = dir.join("slipmesh.yaml");
-    std::fs::write(&config, network()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_slipmesh-routeros"))
-        .args(["--node", node, "--in"])
-        .arg(&config)
-        .env_remove("RUST_LOG")
-        .env("PATH", &dir)
-        .output()
-        .unwrap();
-    (
-        output.status.success(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
-}
-
 #[test]
-fn a_valid_file_is_read_and_the_run_stops_at_the_device_it_cannot_reach() {
-    let (success, log) = run_for("valid", "router1");
+fn apply_without_a_node_takes_every_node_of_routeros_and_stops_at_the_first_device() {
+    let file = network();
+    let (success, log) = run(&["apply"], &file.path());
     assert!(!success, "{log}");
-    assert!(log.contains("failed to run ssh"), "{log}");
-    assert!(!log.contains("failed to read the node's configs"), "{log}");
+    assert!(
+        log.contains("node-b") && log.contains("failed to run ssh"),
+        "{log}"
+    );
+    assert!(!log.contains("node-c"), "{log}");
 }
 
 #[test]
-fn a_node_of_talos_is_refused_naming_its_platform_before_the_device() {
-    let (success, log) = run_for("talos-node", "node-a");
+fn a_node_of_talos_is_refused_naming_its_platform_before_any_device() {
+    let file = network();
+    let (success, log) = run(&["apply", "--node", "node-a"], &file.path());
     assert!(!success, "{log}");
     assert!(log.contains("node-a") && log.contains("talos"), "{log}");
     assert!(!log.contains("ssh"), "{log}");
+}
+
+#[test]
+fn the_flags_are_refused_without_the_command_apply() {
+    let file = network();
+    let (success, log) = run(&["--node", "node-b"], &file.path());
+    assert!(!success, "{log}");
+    assert!(log.contains("unexpected argument '--node'"), "{log}");
 }

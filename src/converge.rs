@@ -7,54 +7,45 @@ use crate::mikrotik::{
     Keyed, ListMembers, LoopbackBridge, OspfArea, OspfInstance, OspfInterfaceTemplates, Singleton,
     WireguardInterfaces, WireguardPeers,
 };
+use sliplib_tool::Converged;
 use sliplib_tool::ssh::Ssh;
 
-#[derive(Debug, Default)]
-pub struct ConvergeReport {
-    pub added: usize,
-    pub updated: usize,
-    pub removed: usize,
-    /// One line per add, update and remove: what `--diff` prints.
-    pub diff_lines: Vec<String>,
+/// `note` is what an update's line ends with.
+fn record_changes<D: std::fmt::Debug>(
+    report: &mut Converged,
+    table: &str,
+    plan: &Plan<D>,
+    note: impl Fn(&str, &D) -> &'static str,
+) {
+    report.counts.added += plan.add.len();
+    report.counts.updated += plan.update.len();
+    for d in &plan.add {
+        report.diff_lines.push(format!("+ {table}: {d:?}"));
+    }
+    for (id, d) in &plan.update {
+        let note = note(id, d);
+        report
+            .diff_lines
+            .push(format!("~ {table} ({id}): {d:?}{note}"));
+    }
 }
 
-impl ConvergeReport {
-    /// `note` is what an update's line ends with.
-    fn record_changes<D: std::fmt::Debug>(
-        &mut self,
-        table: &str,
-        plan: &Plan<D>,
-        note: impl Fn(&str, &D) -> &'static str,
-    ) {
-        self.added += plan.add.len();
-        self.updated += plan.update.len();
-        for d in &plan.add {
-            self.diff_lines.push(format!("+ {table}: {d:?}"));
-        }
-        for (id, d) in &plan.update {
-            let note = note(id, d);
-            self.diff_lines
-                .push(format!("~ {table} ({id}): {d:?}{note}"));
-        }
-    }
-
-    /// `current` turns a removed id back into its row for `--diff`.
-    fn record<D: std::fmt::Debug>(
-        &mut self,
-        table: &str,
-        current: &[Held<D>],
-        plan: &Plan<D>,
-        note: impl Fn(&str, &D) -> &'static str,
-    ) {
-        self.record_changes(table, plan, note);
-        self.removed += plan.remove.len();
-        for id in &plan.remove {
-            match current.iter().find(|c| &c.id == id) {
-                Some(c) => self
-                    .diff_lines
-                    .push(format!("- {table} ({id}): {:?}", c.value)),
-                None => self.diff_lines.push(format!("- {table} ({id})")),
-            }
+/// `current` turns a removed id back into its row for `--diff`.
+fn record<D: std::fmt::Debug>(
+    report: &mut Converged,
+    table: &str,
+    current: &[Held<D>],
+    plan: &Plan<D>,
+    note: impl Fn(&str, &D) -> &'static str,
+) {
+    record_changes(report, table, plan, note);
+    report.counts.removed += plan.remove.len();
+    for id in &plan.remove {
+        match current.iter().find(|c| &c.id == id) {
+            Some(c) => report
+                .diff_lines
+                .push(format!("- {table} ({id}): {:?}", c.value)),
+            None => report.diff_lines.push(format!("- {table} ({id})")),
         }
     }
 }
@@ -89,12 +80,12 @@ fn our_interfaces(
 }
 
 fn plan_of<T: Keyed>(
-    report: &mut ConvergeReport,
+    report: &mut Converged,
     current: &[Held<T::Desired>],
     desired: &[T::Desired],
 ) -> Plan<T::Desired> {
     let plan = T::plan(current, desired);
-    report.record(T::NAME, current, &plan, |id, d| {
+    record(report, T::NAME, current, &plan, |id, d| {
         T::update_note(current, id, d)
     });
     plan
@@ -114,7 +105,7 @@ fn write<T: Keyed>(
 
 fn step<T: Keyed>(
     device: &Ssh,
-    report: &mut ConvergeReport,
+    report: &mut Converged,
     ours: &[String],
     desired: &[T::Desired],
     apply: bool,
@@ -126,22 +117,22 @@ fn step<T: Keyed>(
 
 fn singleton_step<T: Singleton>(
     device: &Ssh,
-    report: &mut ConvergeReport,
+    report: &mut Converged,
     name: &str,
     desired: &T::Desired,
     apply: bool,
 ) -> anyhow::Result<()> {
     let current = mikrotik::read_singleton::<T>(device, name)?;
     let plan = diff::singleton(current.as_ref(), desired);
-    report.record_changes(T::NAME, &plan, |_, _| "");
+    record_changes(report, T::NAME, &plan, |_, _| "");
     if apply {
         mikrotik::send::<T>(device, &mikrotik::commands::<T>(&plan))?;
     }
     Ok(())
 }
 
-pub fn run(device: &Ssh, desired: &DesiredState, apply: bool) -> anyhow::Result<ConvergeReport> {
-    let mut report = ConvergeReport::default();
+pub fn run(device: &Ssh, desired: &DesiredState, apply: bool) -> anyhow::Result<Converged> {
+    let mut report = Converged::default();
 
     // Read first, so that the members of an interface deleted below go in this run.
     let current_wg = mikrotik::read::<WireguardInterfaces>(device, &[])?;
@@ -207,7 +198,8 @@ pub fn run(device: &Ssh, desired: &DesiredState, apply: bool) -> anyhow::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{held, wg_key};
+    use crate::test_support::held;
+    use sliplib_secrets::wireguard::fixture_key;
 
     fn row(pairs: &[(&str, &str)]) -> mikrotik::Row {
         pairs
@@ -221,7 +213,7 @@ mod tests {
         let interface = DesiredWireguardInterface {
             name: "mesh-gone".to_owned(),
             listen_port: 51820,
-            public_key_b64: wg_key("own"),
+            public_key_b64: fixture_key("own"),
             private_key: None,
             disabled: false,
             mtu: None,
@@ -244,11 +236,11 @@ mod tests {
     #[test]
     fn an_update_that_writes_a_new_key_says_so_without_the_key() {
         let interface = |label: &str, mtu| {
-            let key = sliplib_secrets::wireguard::PrivateKey::from(wg_key(label).as_str());
+            let key = sliplib_secrets::wireguard::PrivateKey::from(fixture_key(label).as_str());
             crate::config::desired_wireguard_interface("mesh-east", 51820, &key, mtu).unwrap()
         };
         let line = |desired: DesiredWireguardInterface| {
-            let mut report = ConvergeReport::default();
+            let mut report = Converged::default();
             let held = [held("*1", interface("old", None))];
             plan_of::<WireguardInterfaces>(&mut report, &held, &[desired]);
             let [line] = &report.diff_lines[..] else {
@@ -258,7 +250,7 @@ mod tests {
         };
         let rekeyed = line(interface("new", None));
         assert!(rekeyed.ends_with(" (new key)"), "{rekeyed}");
-        assert!(!rekeyed.contains(&wg_key("new")), "{rekeyed}");
+        assert!(!rekeyed.contains(&fixture_key("new")), "{rekeyed}");
         let mtu_only = line(interface("old", Some(1380)));
         assert!(!mtu_only.contains("new key"), "{mtu_only}");
     }
@@ -275,14 +267,16 @@ mod tests {
             update: vec![("*2".to_owned(), ip("192.0.2.2/32"))],
             remove: vec!["*3".to_owned(), "*9".to_owned()],
         };
-        let mut report = ConvergeReport::default();
-        report.record(
+        let mut report = Converged::default();
+        record(
+            &mut report,
             "ip address",
             &[held("*3", ip("192.0.2.3/32"))],
             &plan,
             |id, d| IpAddresses::update_note(&[], id, d),
         );
-        assert_eq!((report.added, report.updated, report.removed), (1, 1, 2));
+        let counts = report.counts;
+        assert_eq!((counts.added, counts.updated, counts.removed), (1, 1, 2));
         assert_eq!(
             report.diff_lines,
             [

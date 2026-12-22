@@ -16,20 +16,18 @@ path = "src/main.rs"
 [dependencies]
 # Ours, from a release tag: sliplib is not published to crates.io.
 # slipmesh.yaml and a node's configs, computed from it.
-sliplib-config = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0" }
-sliplib-mesh = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0" }
-sliplib-net = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0" }
-sliplib-runtime = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0", default-features = false }
-sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0" }
-sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0" }
-sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.0" }
+sliplib-config = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1" }
+sliplib-mesh = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1" }
+sliplib-net = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1" }
+sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1" }
+sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1" }
 
-anstream = "1.0.1"
-anstyle = "1.0.15"
 anyhow = "1.0.105"
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "4.6.10", features = ["cargo"] }
 serde_json = "1.0.157"
 tracing = "0.1.45"
 
 [dev-dependencies]
-tempfile = "3.27.0"
+sliplib-yaml = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1" }
+sliplib-secrets = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1", features = ["test-support"] }
+sliplib-tool = { git = "https://github.com/slipmesh/sliplib", tag = "v0.42.1", features = ["test-support"] }

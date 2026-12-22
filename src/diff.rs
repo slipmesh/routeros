@@ -318,13 +318,14 @@ mod singleton_tests {
 #[cfg(test)]
 mod wireguard_interfaces_tests {
     use super::*;
-    use crate::test_support::{held, wg_key};
+    use crate::test_support::held;
+    use sliplib_secrets::wireguard::fixture_key;
 
     fn desired(name: &str, port: u16) -> DesiredWireguardInterface {
         DesiredWireguardInterface {
             name: name.to_string(),
             listen_port: port,
-            public_key_b64: wg_key("interface"),
+            public_key_b64: fixture_key("interface"),
             private_key: None,
             disabled: false,
             mtu: None,
@@ -337,7 +338,7 @@ mod wireguard_interfaces_tests {
             DesiredWireguardInterface {
                 name: name.to_string(),
                 listen_port: port,
-                public_key_b64: wg_key("interface"),
+                public_key_b64: fixture_key("interface"),
                 private_key: None,
                 disabled: false,
                 mtu: Some(1420),
@@ -360,7 +361,7 @@ mod wireguard_interfaces_tests {
     #[test]
     fn a_key_is_updated_when_its_public_key_changes() {
         let mut d = desired("mesh-east", 51820);
-        d.public_key_b64 = wg_key("new");
+        d.public_key_b64 = fixture_key("new");
         let plan = wireguard_interfaces(&[current("*1", "mesh-east", 51820)], &[d.clone()]);
         assert_eq!(plan.update, [("*1".to_owned(), d)]);
     }
@@ -431,13 +432,14 @@ mod ip_addresses_tests {
 #[cfg(test)]
 mod wireguard_peers_tests {
     use super::*;
-    use crate::test_support::{held, wg_key};
+    use crate::test_support::held;
+    use sliplib_secrets::wireguard::fixture_key;
 
     fn desired(interface: &str, name: &str, endpoint: Option<&str>) -> DesiredWireguardPeer {
         DesiredWireguardPeer {
             interface: interface.to_string(),
             name: name.to_string(),
-            public_key_b64: wg_key("peer"),
+            public_key_b64: fixture_key("peer"),
             allowed_address: "0.0.0.0/0,::/0".to_string(),
             endpoint_address: endpoint.map(str::to_string),
             endpoint_port: endpoint.map(|_| 51820),
@@ -456,7 +458,7 @@ mod wireguard_peers_tests {
                 DesiredWireguardPeer {
                     interface: "mesh-east".to_string(),
                     name: "east".to_string(),
-                    public_key_b64: wg_key("old"),
+                    public_key_b64: fixture_key("old"),
                     allowed_address: "0.0.0.0/0,::/0".to_string(),
                     endpoint_address: None,
                     endpoint_port: None,
@@ -469,7 +471,7 @@ mod wireguard_peers_tests {
                 DesiredWireguardPeer {
                     interface: "mesh-stale".to_string(),
                     name: "stale".to_string(),
-                    public_key_b64: wg_key("stale"),
+                    public_key_b64: fixture_key("stale"),
                     allowed_address: "0.0.0.0/0,::/0".to_string(),
                     endpoint_address: None,
                     endpoint_port: None,
@@ -492,7 +494,7 @@ mod wireguard_peers_tests {
             ),
         ];
         let mut updated = desired("mesh-east", "east", None);
-        updated.public_key_b64 = wg_key("new");
+        updated.public_key_b64 = fixture_key("new");
         let des = vec![
             updated.clone(),
             desired("mesh-west", "west", Some("192.0.2.4")),

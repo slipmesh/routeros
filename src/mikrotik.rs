@@ -942,8 +942,9 @@ impl Keyed for BgpConnections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{held, wg_key};
+    use crate::test_support::held;
     use sliplib_secrets::wireguard::PrivateKey;
+    use sliplib_secrets::wireguard::fixture_key;
 
     fn row(pairs: &[(&str, &str)]) -> Row {
         pairs
@@ -976,7 +977,7 @@ mod tests {
         let message = "bad parameter show-sensitive (line 1 column 60)";
         let error = format!("{:#}", rows(message).unwrap_err());
         assert!(error.contains(message), "{error}");
-        let key = wg_key("own");
+        let key = fixture_key("own");
         for printed in [
             format!(r#"{{"private-key":"{key}"}}"#),
             format!(r#"warning: x [{{"private-key":"{key}"}}]"#),
@@ -1090,7 +1091,7 @@ mod tests {
 
     #[test]
     fn a_device_that_hides_the_private_key_is_compared_by_its_public_key() {
-        let key = PrivateKey::from(wg_key("own").as_str());
+        let key = PrivateKey::from(fixture_key("own").as_str());
         let desired =
             crate::config::desired_wireguard_interface("mesh-east", 51820, &key, None).unwrap();
         let shown = row(&[
@@ -1104,7 +1105,7 @@ mod tests {
         assert!(diff::wireguard_interfaces(&held, std::slice::from_ref(&desired)).is_empty());
 
         let mut rekeyed = shown;
-        rekeyed.insert("public-key".to_owned(), wg_key("other"));
+        rekeyed.insert("public-key".to_owned(), fixture_key("other"));
         let held = footprint::<WireguardInterfaces>(&[rekeyed], &[]).unwrap();
         assert_eq!(
             diff::wireguard_interfaces(&held, &[desired]).update.len(),
@@ -1114,7 +1115,7 @@ mod tests {
 
     #[test]
     fn an_update_writes_the_private_key_only_where_the_public_key_differs() {
-        let key = PrivateKey::from(wg_key("own").as_str());
+        let key = PrivateKey::from(fixture_key("own").as_str());
         let desired =
             crate::config::desired_wireguard_interface("mesh-east", 51821, &key, None).unwrap();
         let mut on_device = desired.clone();
@@ -1136,13 +1137,13 @@ mod tests {
             attributes.iter().any(|(k, _)| *k == "private-key")
         };
         assert!(!sets_key(desired.public_key_b64.clone()));
-        assert!(sets_key(wg_key("other")));
+        assert!(sets_key(fixture_key("other")));
     }
 
     #[test]
     fn interfaces_are_removed_then_added_with_the_desired_key_then_updated() {
         let interface = |name: &str, label: &str| {
-            let key = PrivateKey::from(wg_key(label).as_str());
+            let key = PrivateKey::from(fixture_key(label).as_str());
             crate::config::desired_wireguard_interface(name, 51820, &key, None).unwrap()
         };
         let added = interface("mesh-new", "new");
@@ -1170,7 +1171,7 @@ mod tests {
                 .map(|(_, v)| v.clone())
         };
         assert_eq!(written("name"), Some(Some("mesh-new".to_owned())));
-        assert_eq!(written("private-key"), Some(Some(wg_key("new"))));
+        assert_eq!(written("private-key"), Some(Some(fixture_key("new"))));
     }
 
     #[test]
@@ -1265,7 +1266,7 @@ mod tests {
         let d = DesiredWireguardPeer {
             interface: "mesh-a".to_string(),
             name: "node-a".to_string(),
-            public_key_b64: wg_key("node-a"),
+            public_key_b64: fixture_key("node-a"),
             allowed_address: "0.0.0.0/0".to_string(),
             endpoint_address: None,
             endpoint_port: None,

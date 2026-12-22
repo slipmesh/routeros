@@ -11,7 +11,6 @@ use crate::diff::{
 use sliplib_config::Prefix;
 use sliplib_config::awg::{AwgConfig, PeerEntry};
 use sliplib_config::router::{ROUTER_LOOPBACK, RouterConfig};
-use sliplib_mesh::addressing::split_endpoint;
 use sliplib_net::{IpNet, Ipv4Net, Ipv6Net};
 use sliplib_secrets::wireguard::PrivateKey;
 use std::collections::BTreeSet;
@@ -160,22 +159,21 @@ pub fn desired_state(
 
         for peer in &iface.peers {
             let (endpoint_address, endpoint_port, persistent_keepalive) = match &peer.endpoint {
-                Some(endpoint) => {
-                    let (host, port) = split_endpoint(endpoint)?;
-                    let keepalive = keepalive_seconds(peer);
-                    (Some(host.to_owned()), Some(port), keepalive)
-                }
+                Some(endpoint) => (
+                    Some(endpoint.host().to_owned()),
+                    Some(endpoint.port()),
+                    keepalive_seconds(peer),
+                ),
                 // NAT'd peer with no reachable endpoint: no Endpoint/PersistentKeepalive, wait for
                 // it to initiate the handshake and roam in.
                 None => (None, None, None),
             };
             wireguard_peers.push(DesiredWireguardPeer {
                 interface: iface.name.clone(),
-                // sliplib names every peer it renders.
-                name: peer.name.clone().unwrap_or_default(),
+                name: peer.name.clone(),
                 public_key_b64: peer.public_key.clone(),
                 allowed_address: peer
-                    .allowed_ips_or_all()
+                    .allowed_ips
                     .iter()
                     .map(|prefix| prefix.0.to_string())
                     .collect::<Vec<_>>()
@@ -341,9 +339,9 @@ mod tests {
     fn peer(key_label: &str, endpoint: Option<&str>) -> PeerEntry {
         PeerEntry {
             public_key: fixture_key(key_label),
-            name: Some(key_label.to_owned()),
-            endpoint: endpoint.map(str::to_string),
-            allowed_ips: None,
+            name: key_label.to_owned(),
+            endpoint: endpoint.map(|yaml| sliplib_yaml::from_str(yaml).unwrap()),
+            allowed_ips: sliplib_yaml::from_str(r#"["0.0.0.0/0", "::/0"]"#).unwrap(),
             persistent_keepalive: None,
         }
     }
@@ -459,8 +457,10 @@ mod tests {
     #[test]
     fn wireguard_interface_and_peer_with_an_endpoint() {
         let mut i = iface("mesh-2", 51820);
-        i.peers
-            .push(peer("east-pub", Some("east.example.com:51820")));
+        i.peers.push(peer(
+            "east-pub",
+            Some("{ipv4: east.example.com, port: 51820}"),
+        ));
         let awg = awg_config(vec![i]);
         let mut router = router_config();
         router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
@@ -593,7 +593,7 @@ mod tests {
             let mut i = iface("mesh-2", 51820);
             i.peers.push(PeerEntry {
                 persistent_keepalive: entry.map(Into::into),
-                ..peer("east-pub", Some("192.0.2.2:51820"))
+                ..peer("east-pub", Some("{ipv4: 192.0.2.2, port: 51820}"))
             });
             let awg = awg_config(vec![i]);
             let state = desired_state(&awg, &router_config(), &[]).unwrap();
@@ -619,26 +619,6 @@ mod tests {
             state.wireguard_peers[0].allowed_address,
             "198.51.100.0/24,2001:db8::/32"
         );
-    }
-
-    #[test]
-    fn an_ipv6_endpoint_is_written_without_its_brackets() {
-        let mut i = iface("mesh-2", 51820);
-        i.peers.push(peer("east-pub", Some("[2001:db8::1]:51820")));
-        let state = desired_state(&awg_config(vec![i]), &router_config(), &[]).unwrap();
-        let p = &state.wireguard_peers[0];
-        assert_eq!(
-            (p.endpoint_address.as_deref(), p.endpoint_port),
-            (Some("2001:db8::1"), Some(51820))
-        );
-    }
-
-    #[test]
-    fn malformed_endpoint_is_an_error() {
-        let mut i = iface("mesh-2", 51820);
-        i.peers.push(peer("east-pub", Some("no-port-here")));
-        let awg = awg_config(vec![i]);
-        assert!(desired_state(&awg, &router_config(), &[]).is_err());
     }
 
     #[test]

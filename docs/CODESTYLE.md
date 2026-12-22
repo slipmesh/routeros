@@ -75,7 +75,7 @@
 - Before a pull request, run `cargo mutants` on the changed code; what it may skip is listed with
   the reason in [`.cargo/mutants.toml`](../.cargo/mutants.toml). What reaches the device has no
   unit test: reading a table and sending its commands in `mikrotik`, `converge::read` and
-  `converge::write`, and `RouterOs::write`.
+  `converge::write`, and `RouterOs::plan` and `RouterOs::write`.
 
 ## Comments
 

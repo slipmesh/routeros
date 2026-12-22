@@ -240,10 +240,28 @@ mod tests {
             let key = sliplib_secrets::wireguard::PrivateKey::from(fixture_key(label).as_str());
             crate::config::desired_wireguard_interface(name, 51820, &key, None).unwrap()
         };
-        let awg =
-            crate::test_support::awg_config(vec![crate::test_support::iface("mesh-new", 51821)]);
-        let desired =
-            crate::config::desired_state(&awg, &crate::test_support::router_config(), &[]).unwrap();
+        let mut new = crate::test_support::iface("mesh-new", 51821);
+        new.peers.push(sliplib_config::awg::PeerEntry {
+            public_key: fixture_key("peer"),
+            name: Some("peer".to_owned()),
+            endpoint: None,
+            allowed_ips: None,
+            persistent_keepalive: None,
+        });
+        let awg = crate::test_support::awg_config(vec![new]);
+        let mut router = crate::test_support::router_config();
+        router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
+        router.bfd = Some(sliplib_config::router::BfdSettings {
+            min_rx_ms: 1000.try_into().unwrap(),
+            min_tx_ms: 1000.try_into().unwrap(),
+            multiplier: 3.try_into().unwrap(),
+        });
+        router.bgp_peers = vec![sliplib_config::router::BgpPeerEntry {
+            name: "node-h".to_owned(),
+            address: "3fff::2".parse().unwrap(),
+            rr_client: false,
+        }];
+        let desired = crate::config::desired_state(&awg, &router, &[]).unwrap();
         let current = Current {
             wireguard_interfaces: vec![held("*1", interface("mesh-gone", "gone"))],
             list_members: vec![held(
@@ -268,7 +286,6 @@ mod tests {
         let batches: Vec<(&str, Vec<&str>)> = planned
             .write
             .iter()
-            .filter(|batch| !batch.commands.is_empty())
             .map(|batch| {
                 let removed = batch
                     .commands
@@ -289,13 +306,20 @@ mod tests {
                 (LoopbackBridge::NAME, vec![]),
                 (IpAddresses::NAME, vec!["*3"]),
                 (Ipv6Addresses::NAME, vec![]),
+                (WireguardPeers::NAME, vec![]),
                 (ListMembers::NAME, vec![]),
                 (OspfInstance::NAME, vec![]),
                 (OspfArea::NAME, vec![]),
+                (BfdConfigurations::NAME, vec![]),
                 (OspfInterfaceTemplates::NAME, vec![]),
                 (BgpNetworks::NAME, vec![]),
                 (BgpInstance::NAME, vec![]),
+                (BgpConnections::NAME, vec![]),
             ]
+        );
+        assert!(
+            planned.write.iter().all(|batch| !batch.commands.is_empty()),
+            "every batch has something to write"
         );
         assert_eq!(planned.converged.counts.removed, 3);
     }

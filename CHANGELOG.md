@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-22
+
+### Breaking changes 💥
+
+- Reach the device over ssh instead of the RouterOS API (#137)
+- Take the command apply and every node of routeros (#139)
+
+### Added ✨
+
+- Read no secret from the device (#138)
+
+### Build system 🛠️
+
+- Update pin-project-lite to 0.2.19 and serde to 1.0.230 (#135)
+- Update rust crate tokio to 1.55.0 (main) (#136)
+
+### CI/CD ⚙️
+
+- Call the shared workflows from SvarogLab/.github v4.1.0 (#141)
+
+### Documentation 📚
+
+- Release routeros by its own semver (#140)
+
 ## [1.15.0-rc.0+sm.2] - 2026-12-20
 
 ### Build system 🛠️

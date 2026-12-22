@@ -326,9 +326,9 @@ pub fn desired_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sliplib_config::awg::{InterfaceEntry, PeerEntry};
-    use sliplib_config::router::{BgpPeerEntry, NodeIdentity, OspfSettings};
-    use sliplib_config::v2::network::InterfacePrefix;
+    use crate::test_support::{awg_config, iface, router_config};
+    use sliplib_config::awg::PeerEntry;
+    use sliplib_config::router::{BgpPeerEntry, OspfSettings};
     use sliplib_secrets::wireguard::fixture_key;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -336,51 +336,6 @@ mod tests {
         list.iter()
             .map(|(iface, prefix)| ((*iface).to_owned(), prefix.parse().unwrap()))
             .collect()
-    }
-
-    fn router_config() -> RouterConfig {
-        RouterConfig {
-            node: NodeIdentity {
-                loopback_addresses: sliplib_yaml::from_str(r#"["198.51.100.1/32", "3fff::1/128"]"#)
-                    .unwrap(),
-            },
-            bgp_as: 64496.try_into().unwrap(),
-            router_loopback_addresses: sliplib_yaml::from_str(
-                r#"["198.51.100.1/32", "3fff::1/128"]"#,
-            )
-            .unwrap(),
-            bgp_peers: vec![],
-            ospf_interfaces: vec![],
-            direct_interfaces: vec![],
-            learn: vec![],
-            announce: vec![],
-            bfd: None,
-            ospf: OspfSettings {
-                hello_s: 10,
-                dead_s: 40,
-                cost: 10,
-            },
-        }
-    }
-
-    fn iface(name: &str, port: u16) -> InterfaceEntry {
-        InterfaceEntry {
-            name: name.to_string(),
-            listen_port: port,
-            addresses: vec![],
-            private_key: fixture_key("own").into(),
-            obfuscation: Default::default(),
-            mtu: None,
-            fwmark: None,
-            peers: vec![],
-        }
-    }
-
-    fn awg_config(interfaces: Vec<InterfaceEntry>) -> AwgConfig {
-        AwgConfig {
-            interface_prefix: InterfacePrefix::REFERENCE.to_owned().try_into().unwrap(),
-            interfaces,
-        }
     }
 
     fn peer(key_label: &str, endpoint: Option<&str>) -> PeerEntry {

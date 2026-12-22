@@ -21,7 +21,8 @@ fn network() -> Written {
     written(&network.text(Platform::RouterOS))
 }
 
-/// A run of `args`, with no `ssh` to reach a device with.
+/// A run of `args`, with no `ssh` to reach a device with, and what it logs: its standard error. Its
+/// standard output, which holds only a diff, stays empty.
 fn run(args: &[&str], file: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_slipmesh-routeros"))
         .args(args)
@@ -31,8 +32,9 @@ fn run(args: &[&str], file: &Path) -> (bool, String) {
         .env("PATH", file.parent().unwrap())
         .output()
         .unwrap();
-    let log =
-        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap();
+    let log = String::from_utf8(output.stderr).unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.is_empty(), "{stdout}");
     (output.status.success(), log)
 }
 

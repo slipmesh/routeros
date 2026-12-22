@@ -1,14 +1,20 @@
-//! Reads, diffs and, unless `--check`, writes every RouterOS table of a run, in dependency order.
+//! Every RouterOS table of a node: read, then planned, then, unless `--check`, written in
+//! dependency order.
 
 use crate::config::DesiredState;
-use crate::diff::{self, DesiredWireguardInterface, Held, Plan};
-use crate::mikrotik::{
-    self, BfdConfigurations, BgpConnections, BgpInstance, BgpNetworks, IpAddresses, Ipv6Addresses,
-    Keyed, ListMembers, LoopbackBridge, OspfArea, OspfInstance, OspfInterfaceTemplates, Singleton,
-    WireguardInterfaces, WireguardPeers,
+use crate::diff::{
+    self, DesiredAddressListEntry, DesiredBfdConfiguration, DesiredBgpConnection,
+    DesiredBgpInstance, DesiredBridge, DesiredIpAddress, DesiredIpv6Address, DesiredListMember,
+    DesiredOspfArea, DesiredOspfInstance, DesiredOspfInterfaceTemplate, DesiredWireguardInterface,
+    DesiredWireguardPeer, Held, Plan,
 };
-use sliplib_tool::Converged;
+use crate::mikrotik::{
+    self, Batch, BfdConfigurations, BgpConnections, BgpInstance, BgpNetworks, IpAddresses,
+    Ipv6Addresses, Keyed, ListMembers, LoopbackBridge, OspfArea, OspfInstance,
+    OspfInterfaceTemplates, Singleton, WireguardInterfaces, WireguardPeers,
+};
 use sliplib_tool::ssh::Ssh;
+use sliplib_tool::{Converged, Planned};
 
 /// `note` is what an update's line ends with.
 fn record_changes<D: std::fmt::Debug>(
@@ -91,113 +97,131 @@ fn plan_of<T: Keyed>(
     plan
 }
 
-fn write<T: Keyed>(
-    device: &Ssh,
+/// What the device holds of every table this tool writes, read before anything is written.
+#[derive(Debug, Default)]
+pub struct Current {
+    pub wireguard_interfaces: Vec<Held<DesiredWireguardInterface>>,
+    pub list_members: Vec<Held<DesiredListMember>>,
+    pub loopback_bridge: Option<Held<DesiredBridge>>,
+    pub ip_addresses: Vec<Held<DesiredIpAddress>>,
+    pub ip_v6_addresses: Vec<Held<DesiredIpv6Address>>,
+    pub wireguard_peers: Vec<Held<DesiredWireguardPeer>>,
+    pub ospf_instance: Option<Held<DesiredOspfInstance>>,
+    pub ospf_area: Option<Held<DesiredOspfArea>>,
+    pub bfd_configurations: Vec<Held<DesiredBfdConfiguration>>,
+    pub ospf_interface_templates: Vec<Held<DesiredOspfInterfaceTemplate>>,
+    pub bgp_networks: Vec<Held<DesiredAddressListEntry>>,
+    pub bgp_instance: Option<Held<DesiredBgpInstance>>,
+    pub bgp_connections: Vec<Held<DesiredBgpConnection>>,
+}
+
+/// Rows on an interface the plan removes are read too, and keep their ids once it is gone.
+pub fn read(device: &Ssh, desired: &DesiredState) -> anyhow::Result<Current> {
+    let wireguard_interfaces = mikrotik::read::<WireguardInterfaces>(device, &[])?;
+    let ours = our_interfaces(&desired.wireguard_interfaces, &wireguard_interfaces);
+    let mut with_bridge = ours.clone();
+    with_bridge.push(desired.loopback_bridge.name.clone());
+    Ok(Current {
+        list_members: mikrotik::read::<ListMembers>(device, &ours)?,
+        loopback_bridge: mikrotik::read_singleton::<LoopbackBridge>(
+            device,
+            &desired.loopback_bridge.name,
+        )?,
+        ip_addresses: mikrotik::read::<IpAddresses>(device, &with_bridge)?,
+        ip_v6_addresses: mikrotik::read::<Ipv6Addresses>(device, &with_bridge)?,
+        wireguard_peers: mikrotik::read::<WireguardPeers>(device, &[])?,
+        ospf_instance: mikrotik::read_singleton::<OspfInstance>(
+            device,
+            &desired.ospf_instance.name,
+        )?,
+        ospf_area: mikrotik::read_singleton::<OspfArea>(device, &desired.ospf_area.name)?,
+        bfd_configurations: mikrotik::read::<BfdConfigurations>(device, &[])?,
+        ospf_interface_templates: mikrotik::read::<OspfInterfaceTemplates>(device, &[])?,
+        bgp_networks: mikrotik::read::<BgpNetworks>(device, &[])?,
+        bgp_instance: mikrotik::read_singleton::<BgpInstance>(device, &desired.bgp_instance.name)?,
+        bgp_connections: mikrotik::read::<BgpConnections>(device, &[])?,
+        wireguard_interfaces,
+    })
+}
+
+fn keyed<T: Keyed>(
+    report: &mut Converged,
     current: &[Held<T::Desired>],
-    plan: &Plan<T::Desired>,
-    apply: bool,
-) -> anyhow::Result<()> {
-    if apply {
-        mikrotik::send::<T>(device, &T::commands(current, plan))?;
-    }
-    Ok(())
-}
-
-fn step<T: Keyed>(
-    device: &Ssh,
-    report: &mut Converged,
-    ours: &[String],
     desired: &[T::Desired],
-    apply: bool,
-) -> anyhow::Result<()> {
-    let current = mikrotik::read::<T>(device, ours)?;
-    let plan = plan_of::<T>(report, &current, desired);
-    write::<T>(device, &current, &plan, apply)
+) -> Batch {
+    let plan = plan_of::<T>(report, current, desired);
+    Batch::of::<T>(T::commands(current, &plan))
 }
 
-fn singleton_step<T: Singleton>(
-    device: &Ssh,
+fn singleton<T: Singleton>(
     report: &mut Converged,
-    name: &str,
+    current: Option<&Held<T::Desired>>,
     desired: &T::Desired,
-    apply: bool,
-) -> anyhow::Result<()> {
-    let current = mikrotik::read_singleton::<T>(device, name)?;
-    let plan = diff::singleton(current.as_ref(), desired);
+) -> Batch {
+    let plan = diff::singleton(current, desired);
     record_changes(report, T::NAME, &plan, |_, _| "");
-    if apply {
-        mikrotik::send::<T>(device, &mikrotik::commands::<T>(&plan))?;
-    }
-    Ok(())
+    Batch::of::<T>(mikrotik::commands::<T>(&plan))
 }
 
-pub fn run(device: &Ssh, desired: &DesiredState, apply: bool) -> anyhow::Result<Converged> {
+/// The batches in the order the device takes them.
+pub fn plan(desired: &DesiredState, current: &Current) -> Planned<Vec<Batch>> {
     let mut report = Converged::default();
+    let r = &mut report;
+    let members = plan_of::<ListMembers>(r, &current.list_members, &desired.list_members);
+    let write = vec![
+        // Members go before their interface.
+        Batch::of::<ListMembers>(ListMembers::commands(
+            &current.list_members,
+            &only_remove(&members),
+        )),
+        keyed::<WireguardInterfaces>(
+            r,
+            &current.wireguard_interfaces,
+            &desired.wireguard_interfaces,
+        ),
+        // The bridge goes before its own address.
+        singleton::<LoopbackBridge>(
+            r,
+            current.loopback_bridge.as_ref(),
+            &desired.loopback_bridge,
+        ),
+        keyed::<IpAddresses>(r, &current.ip_addresses, &desired.ip_addresses),
+        keyed::<Ipv6Addresses>(r, &current.ip_v6_addresses, &desired.ip_v6_addresses),
+        keyed::<WireguardPeers>(r, &current.wireguard_peers, &desired.wireguard_peers),
+        // Members are added after the interfaces exist.
+        Batch::of::<ListMembers>(ListMembers::commands(
+            &current.list_members,
+            &only_add_update(&members),
+        )),
+        singleton::<OspfInstance>(r, current.ospf_instance.as_ref(), &desired.ospf_instance),
+        singleton::<OspfArea>(r, current.ospf_area.as_ref(), &desired.ospf_area),
+        // BFD goes before the templates: RouterOS refuses a BFD session no entry covers.
+        keyed::<BfdConfigurations>(r, &current.bfd_configurations, &desired.bfd_configurations),
+        keyed::<OspfInterfaceTemplates>(
+            r,
+            &current.ospf_interface_templates,
+            &desired.ospf_interface_templates,
+        ),
+        keyed::<BgpNetworks>(r, &current.bgp_networks, &desired.bgp_networks),
+        singleton::<BgpInstance>(r, current.bgp_instance.as_ref(), &desired.bgp_instance),
+        keyed::<BgpConnections>(r, &current.bgp_connections, &desired.bgp_connections),
+    ];
+    Planned {
+        converged: report,
+        write,
+    }
+}
 
-    // Read first, so that the members of an interface deleted below go in this run.
-    let current_wg = mikrotik::read::<WireguardInterfaces>(device, &[])?;
-    let ours = our_interfaces(&desired.wireguard_interfaces, &current_wg);
-
-    // Members go before any interface is deleted.
-    let current_members = mikrotik::read::<ListMembers>(device, &ours)?;
-    let members = plan_of::<ListMembers>(&mut report, &current_members, &desired.list_members);
-    write::<ListMembers>(device, &current_members, &only_remove(&members), apply)?;
-
-    let wg =
-        plan_of::<WireguardInterfaces>(&mut report, &current_wg, &desired.wireguard_interfaces);
-    write::<WireguardInterfaces>(device, &current_wg, &wg, apply)?;
-
-    // The bridge goes before its own address.
-    let bridge = &desired.loopback_bridge;
-    singleton_step::<LoopbackBridge>(device, &mut report, &bridge.name, bridge, apply)?;
-
-    let mut our_ifaces = ours.clone();
-    our_ifaces.push(bridge.name.clone());
-    step::<IpAddresses>(
-        device,
-        &mut report,
-        &our_ifaces,
-        &desired.ip_addresses,
-        apply,
-    )?;
-
-    step::<Ipv6Addresses>(
-        device,
-        &mut report,
-        &our_ifaces,
-        &desired.ip_v6_addresses,
-        apply,
-    )?;
-
-    step::<WireguardPeers>(device, &mut report, &[], &desired.wireguard_peers, apply)?;
-
-    // Members are added after the interfaces exist.
-    write::<ListMembers>(device, &current_members, &only_add_update(&members), apply)?;
-
-    let instance = &desired.ospf_instance;
-    singleton_step::<OspfInstance>(device, &mut report, &instance.name, instance, apply)?;
-    let area = &desired.ospf_area;
-    singleton_step::<OspfArea>(device, &mut report, &area.name, area, apply)?;
-
-    // BFD goes before the templates: RouterOS refuses a BFD session no entry covers.
-    step::<BfdConfigurations>(device, &mut report, &[], &desired.bfd_configurations, apply)?;
-
-    let templates = &desired.ospf_interface_templates;
-    step::<OspfInterfaceTemplates>(device, &mut report, &[], templates, apply)?;
-
-    step::<BgpNetworks>(device, &mut report, &[], &desired.bgp_networks, apply)?;
-
-    let bgp = &desired.bgp_instance;
-    singleton_step::<BgpInstance>(device, &mut report, &bgp.name, bgp, apply)?;
-
-    step::<BgpConnections>(device, &mut report, &[], &desired.bgp_connections, apply)?;
-
-    Ok(report)
+pub fn write(device: &Ssh, batches: &[Batch]) -> anyhow::Result<()> {
+    batches
+        .iter()
+        .try_for_each(|batch| mikrotik::send(device, batch))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mikrotik::Table;
     use crate::test_support::held;
     use sliplib_secrets::wireguard::fixture_key;
 
@@ -206,6 +230,74 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
+    }
+
+    /// Every read comes before any write, so rows on an interface the plan removes are removed
+    /// by the ids that read gave, in the order the device takes them.
+    #[test]
+    fn an_interface_and_what_lies_on_it_are_removed_by_the_ids_read_in_dependency_order() {
+        let interface = |name: &str, label: &str| {
+            let key = sliplib_secrets::wireguard::PrivateKey::from(fixture_key(label).as_str());
+            crate::config::desired_wireguard_interface(name, 51820, &key, None).unwrap()
+        };
+        let awg =
+            crate::test_support::awg_config(vec![crate::test_support::iface("mesh-new", 51821)]);
+        let desired =
+            crate::config::desired_state(&awg, &crate::test_support::router_config(), &[]).unwrap();
+        let current = Current {
+            wireguard_interfaces: vec![held("*1", interface("mesh-gone", "gone"))],
+            list_members: vec![held(
+                "*2",
+                crate::diff::DesiredListMember {
+                    list: "LAN".to_owned(),
+                    interface: "mesh-gone".to_owned(),
+                    disabled: false,
+                },
+            )],
+            ip_addresses: vec![held(
+                "*3",
+                crate::diff::DesiredIpAddress {
+                    address: "198.51.100.9/32".to_owned(),
+                    interface: "mesh-gone".to_owned(),
+                    disabled: false,
+                },
+            )],
+            ..Current::default()
+        };
+        let planned = plan(&desired, &current);
+        let batches: Vec<(&str, Vec<&str>)> = planned
+            .write
+            .iter()
+            .filter(|batch| !batch.commands.is_empty())
+            .map(|batch| {
+                let removed = batch
+                    .commands
+                    .iter()
+                    .filter_map(|c| match c {
+                        mikrotik::Command::Remove(id) => Some(id.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                (batch.table, removed)
+            })
+            .collect();
+        assert_eq!(
+            batches,
+            [
+                (ListMembers::NAME, vec!["*2"]),
+                (WireguardInterfaces::NAME, vec!["*1"]),
+                (LoopbackBridge::NAME, vec![]),
+                (IpAddresses::NAME, vec!["*3"]),
+                (Ipv6Addresses::NAME, vec![]),
+                (ListMembers::NAME, vec![]),
+                (OspfInstance::NAME, vec![]),
+                (OspfArea::NAME, vec![]),
+                (OspfInterfaceTemplates::NAME, vec![]),
+                (BgpNetworks::NAME, vec![]),
+                (BgpInstance::NAME, vec![]),
+            ]
+        );
+        assert_eq!(planned.converged.counts.removed, 3);
     }
 
     #[test]

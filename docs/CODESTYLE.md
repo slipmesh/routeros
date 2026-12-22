@@ -13,16 +13,17 @@
 ## Layout
 
 - One binary crate. Every module but `main.rs` opens with a `//!` comment saying its role.
-  `main.rs` hands `sliplib_tool::main` the platform and `run::converge`: the command line, reading
-  the files, the loop over nodes and the output are sliplib's.
+  `main.rs` hands `sliplib_tool::main` the tool's `Spec` and `run::RouterOs`: the command line,
+  reading the files, the two passes over the nodes and the output are sliplib's.
 - The logic that decides anything is in modules that take and return plain values: `config` (what
   the device should look like) and `diff` (the plan per table). The
   exceptions are `mikrotik`, which decides what a row read from the device means, which rows are
-  this tool's and which console lines a plan becomes, and `converge`'s report, which counts the plan
-  and records its lines.
+  this tool's and which console lines a plan becomes, and `converge::plan`, which counts the plan,
+  records its lines and orders the writes.
 - I/O stays in thin shims whose inputs and outputs are exactly what those modules take and give:
-  `sliplib_tool::ssh` reaches the device, `mikrotik` reads and writes its tables, `run` converges
-  one node and `converge` is the order the tables are applied in.
+  `sliplib_tool::ssh` reaches the device, `mikrotik` reads and writes its tables, `run` plans and
+  writes one node, and `converge::read` and `converge::write` read every table and send the
+  batches.
 - The mesh's config types and our other crates come from `sliplib`, by release tag; there is no
   local copy of their schema.
 
@@ -47,8 +48,8 @@
 - `anyhow::Result` throughout: this is a binary, and the error ends as one logged chain.
 - The file is parsed before the device is reached;
   `config::desired_state`'s checks run after the first read from the device and before any write.
-  An error stops the run; tables already applied by then stay applied, since each table is written
-  as it is reached.
+  Every node is read and planned before any is written, so an error there writes nothing; an error
+  while writing stops the run, and tables already written by then stay written.
 - A new error names what it is about - the file, the node, the table row; an error
   from the device names its table. Most are built with `anyhow!`/`ensure!`, a source error added as
   text (`map_err(|e| anyhow!("…: {e}"))`); some add it as a cause with `.context(...)`.
@@ -73,8 +74,8 @@
   names from the documentation ranges; nothing is taken from a live config.
 - Before a pull request, run `cargo mutants` on the changed code; what it may skip is listed with
   the reason in [`.cargo/mutants.toml`](../.cargo/mutants.toml). What reaches the device has no
-  unit test: reading a table and sending its commands in `mikrotik`, the steps in `converge`, and
-  `run`.
+  unit test: reading a table and sending its commands in `mikrotik`, `converge::read` and
+  `converge::write`, and `RouterOs::write`.
 
 ## Comments
 

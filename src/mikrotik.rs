@@ -243,14 +243,31 @@ pub(crate) fn commands<T: Table>(plan: &Plan<T::Desired>) -> Vec<Command> {
     removals.chain(adds).chain(updates).collect()
 }
 
-pub fn send<T: Table>(device: &Ssh, commands: &[Command]) -> anyhow::Result<()> {
-    if commands.is_empty() {
+/// The commands of one table, as one write sends them.
+pub(crate) struct Batch {
+    pub table: &'static str,
+    path: &'static str,
+    pub commands: Vec<Command>,
+}
+
+impl Batch {
+    pub fn of<T: Table>(commands: Vec<Command>) -> Self {
+        Self {
+            table: T::NAME,
+            path: T::PATH,
+            commands,
+        }
+    }
+}
+
+pub(crate) fn send(device: &Ssh, batch: &Batch) -> anyhow::Result<()> {
+    if batch.commands.is_empty() {
         return Ok(());
     }
-    let lines: Vec<String> = commands.iter().map(|c| c.line(T::PATH)).collect();
+    let lines: Vec<String> = batch.commands.iter().map(|c| c.line(batch.path)).collect();
     // Without a command the device runs its input, which keeps a private key off the command line.
     // Before 7.21 it never ends the session at the end of that input.
-    device.run(None, &script(&lines)).context(T::NAME)?;
+    device.run(None, &script(&lines)).context(batch.table)?;
     Ok(())
 }
 

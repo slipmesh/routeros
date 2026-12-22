@@ -14,14 +14,16 @@ slipmesh-routeros apply --in mesh.yaml secrets.yaml [--node router1]... [--check
 ```
 
 - `--node` - a node to converge, of `platform: routeros`; may be repeated. Without it, every node of
-  `routeros`, one after the other; the first failure stops the run.
+  `routeros`. Every node is read and planned before any is written: a failure while planning writes
+  nothing, one while writing stops the run at that node.
 - `--in` - the files of `slipmesh.yaml` as plain text, one or several, laid over each other as
   sliplib's
   [several files](https://github.com/slipmesh/sliplib/blob/main/docs/slipmesh-yaml.md#several-files)
   says. They hold every node's private key: decrypt them for the run and remove the plaintext after.
 - `--check` - compute the diff but don't apply it to the device.
 - `--diff` - print each node's add/update/remove plan to stdout under its name (works with or
-  without `--check`).
+  without `--check`). Everything else the tool logs, the counts and a failure included, goes to
+  stderr.
 - `--user` - the device user to log in as, over the one the ssh configuration gives the node.
 
 Requires:
@@ -44,8 +46,8 @@ Requires:
 
 WireGuard interfaces and their peers, a loopback bridge and its addresses, interface-list
 membership, OSPFv3, BFD, the `bgp-networks` firewall address-list and the iBGP connections, in the
-order `converge.rs`'s module doc comment lists. Each table is read live from the device and diffed
-against the desired state before anything is written.
+order `converge::plan` gives. Every table is read live from the device and diffed against the
+desired state before anything is written.
 
 A peer the device dials gets the `persistent_keepalive` of its entry in the node's `awg` config,
 which the generator writes as 25 seconds for a link that sets none; `0`, or an entry without one,

@@ -265,11 +265,13 @@ fn parse_held<T: Keyed>(row: &Row) -> anyhow::Result<Held<T::Desired>> {
 }
 
 /// A row that does not parse is kept, to be refused.
+/// A dynamic row is the device's own: it cannot be removed and goes with its interface.
 pub(crate) fn footprint<T: Keyed>(
     rows: &[Row],
     ours: &[String],
 ) -> anyhow::Result<Vec<Held<T::Desired>>> {
     rows.iter()
+        .filter(|row| !get_bool_flag(row, "dynamic"))
         .map(|row| parse_held::<T>(row).context(T::NAME))
         .filter(|row| {
             row.as_ref()
@@ -1172,6 +1174,25 @@ mod tests {
         };
         assert_eq!(written("name"), Some(Some("mesh-new".to_owned())));
         assert_eq!(written("private-key"), Some(Some(fixture_key("new"))));
+    }
+
+    #[test]
+    fn a_dynamic_row_on_our_interface_is_not_ours() {
+        let address = |id: &str, address: &str, dynamic: &str| {
+            row(&[
+                (".id", id),
+                ("address", address),
+                ("interface", "mesh-east"),
+                ("dynamic", dynamic),
+            ])
+        };
+        let rows = [
+            address("*1", "fe80::2/64", "false"),
+            address("*2", "fe80::9/64", "true"),
+        ];
+        let held = footprint::<Ipv6Addresses>(&rows, &["mesh-east".to_owned()]).unwrap();
+        let ids: Vec<&str> = held.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, ["*1"]);
     }
 
     #[test]

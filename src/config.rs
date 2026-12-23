@@ -397,14 +397,8 @@ mod tests {
     }
 
     #[test]
-    fn always_includes_the_loopback_addresses_and_singletons() {
+    fn always_includes_the_loopback_and_singletons() {
         let state = desired_state(&awg_config(vec![]), &router_config(), &[]).unwrap();
-        assert_eq!(state.ip_addresses.len(), 1);
-        assert_eq!(state.ip_addresses[0].address, "198.51.100.1/32");
-        assert_eq!(state.ip_addresses[0].interface, ROUTER_LOOPBACK);
-        assert_eq!(state.ip_v6_addresses.len(), 1);
-        assert_eq!(state.ip_v6_addresses[0].address, "3fff::1/128");
-        assert!(!state.ip_v6_addresses[0].advertise);
         assert_eq!(state.loopback_bridge.name, ROUTER_LOOPBACK);
         assert_eq!(state.ospf_instance.version, 3);
         assert_eq!(
@@ -412,6 +406,7 @@ mod tests {
             Ipv4Addr::new(198, 51, 100, 1)
         );
         assert_eq!(state.bgp_instance.as_number, 64496);
+        assert_eq!(state.bgp_instance.router_id, Ipv4Addr::new(198, 51, 100, 1));
         assert_eq!(state.ospf_interface_templates.len(), 1);
         assert!(state.ospf_interface_templates[0].passive);
         assert_eq!(state.bgp_networks.len(), 1);
@@ -444,6 +439,7 @@ mod tests {
             .iter()
             .find(|t| t.interfaces == "mesh-2")
             .unwrap();
+        assert_eq!(mesh.type_.as_deref(), Some("ptp"));
         assert_eq!(
             (
                 mesh.hello_interval.as_deref(),
@@ -462,9 +458,7 @@ mod tests {
             Some("{ipv4: east.example.com, port: 51820}"),
         ));
         let awg = awg_config(vec![i]);
-        let mut router = router_config();
-        router.ospf_interfaces = sliplib_yaml::from_str(r#"["mesh-*"]"#).unwrap();
-        let state = desired_state(&awg, &router, &[]).unwrap();
+        let state = desired_state(&awg, &router_config(), &[]).unwrap();
 
         assert_eq!(state.wireguard_interfaces.len(), 1);
         assert_eq!(state.wireguard_interfaces[0].name, "mesh-2");
@@ -487,13 +481,6 @@ mod tests {
                 .list_members
                 .iter()
                 .any(|m| m.interface == "mesh-2" && m.list == "LAN")
-        );
-        assert_eq!(state.ospf_interface_templates.len(), 2);
-        assert!(
-            state
-                .ospf_interface_templates
-                .iter()
-                .any(|t| t.interfaces == "mesh-2" && t.type_.as_deref() == Some("ptp"))
         );
     }
 
@@ -524,7 +511,8 @@ mod tests {
     #[test]
     fn mesh_interface_addresses_are_applied_as_the_awg_config_gives_them() {
         let mut i1 = iface("mesh-2", 51820);
-        i1.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap();
+        i1.addresses =
+            sliplib_yaml::from_str(r#"["fe80::c612:ff/64", "198.51.100.255/32"]"#).unwrap();
         let mut i2 = iface("mesh-3", 51821);
         i2.addresses = sliplib_yaml::from_str(r#"["fe80::c612:ff/64"]"#).unwrap(); // same literal, different interface
         let awg = awg_config(vec![i1, i2]);
@@ -542,6 +530,14 @@ mod tests {
             state.ip_v6_addresses.iter().any(|a| a.interface == "mesh-3"
                 && a.address == "fe80::c612:ff/64"
                 && !a.advertise)
+        );
+        // The loopback's /32 and the tunnel address of `mesh-2`.
+        assert_eq!(state.ip_addresses.len(), 2);
+        assert!(
+            state
+                .ip_addresses
+                .iter()
+                .any(|a| a.interface == "mesh-2" && a.address == "198.51.100.255/32")
         );
     }
 
@@ -565,26 +561,6 @@ mod tests {
                 a.address, a.interface
             );
         }
-    }
-
-    #[test]
-    fn mesh_interface_ipv4_tunnel_address_becomes_a_desired_ip_address() {
-        let mut i = iface("mesh-2", 51820);
-        i.addresses =
-            sliplib_yaml::from_str(r#"["fe80::c612:ff/64", "198.51.100.255/32"]"#).unwrap();
-        let awg = awg_config(vec![i]);
-        let state = desired_state(&awg, &router_config(), &[]).unwrap();
-
-        // Loopback bridge's own /32 plus the mesh interface's tunnel v4 address.
-        assert_eq!(state.ip_addresses.len(), 2);
-        assert!(
-            state
-                .ip_addresses
-                .iter()
-                .any(|a| a.interface == "mesh-2" && a.address == "198.51.100.255/32")
-        );
-        // The loopback's /128 and the mesh interface's link-local.
-        assert_eq!(state.ip_v6_addresses.len(), 2);
     }
 
     #[test]

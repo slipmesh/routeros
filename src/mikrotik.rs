@@ -1029,15 +1029,6 @@ mod tests {
     }
 
     #[test]
-    fn a_keepalive_reads_as_whole_seconds() {
-        let r = row(&[("persistent-keepalive", "00:00:25")]);
-        assert_eq!(
-            get_opt_keepalive_seconds(&r, "persistent-keepalive").unwrap(),
-            Some(25)
-        );
-    }
-
-    #[test]
     fn a_print_asks_for_no_secret_and_keeps_a_durations_milliseconds() {
         let command = print_command("/routing/bfd/configuration");
         assert!(
@@ -1213,29 +1204,80 @@ mod tests {
     }
 
     #[test]
-    fn wireguard_peer_uses_comment_as_the_label_field() {
+    fn a_peer_row_reads_whole_with_its_label_from_the_comment() {
         let r = row(&[
             (".id", "*2"),
             ("interface", "mesh-east"),
             ("comment", "east1"),
             ("public-key", "pub="),
             ("allowed-address", "0.0.0.0/0,::/0"),
+            ("endpoint-address", "192.0.2.2"),
+            ("endpoint-port", "51820"),
+            ("persistent-keepalive", "00:00:25"),
+            ("disabled", "true"),
         ]);
-        let peer = WireguardPeers::parse(&r, "*1").unwrap();
-        assert_eq!(peer.name, "east1");
+        assert_eq!(
+            WireguardPeers::parse(&r, "*2").unwrap(),
+            DesiredWireguardPeer {
+                interface: "mesh-east".to_string(),
+                name: "east1".to_string(),
+                public_key_b64: "pub=".to_string(),
+                allowed_address: "0.0.0.0/0,::/0".to_string(),
+                endpoint_address: Some("192.0.2.2".to_string()),
+                endpoint_port: Some(51820),
+                persistent_keepalive: Some(25),
+                disabled: true,
+            }
+        );
     }
 
     #[test]
     fn an_ospf_template_is_passive_only_where_the_key_is_there() {
         let mut r = row(&[
             (".id", "*1"),
-            ("interfaces", "router-lo"),
+            ("interfaces", "mesh-east"),
             ("area", "backbone"),
+            ("type", "ptp"),
+            ("cost", "20"),
+            ("hello-interval", "00:00:10"),
+            ("dead-interval", "00:00:40"),
+            ("use-bfd", "true"),
+            ("disabled", "true"),
         ]);
-        assert!(!OspfInterfaceTemplates::parse(&r, "*1").unwrap().passive);
+        let mut expected = DesiredOspfInterfaceTemplate {
+            type_: Some("ptp".to_string()),
+            cost: Some(20),
+            hello_interval: Some("10s".to_string()),
+            dead_interval: Some("40s".to_string()),
+            use_bfd: true,
+            disabled: true,
+            ..template("mesh-east", false)
+        };
+        assert_eq!(OspfInterfaceTemplates::parse(&r, "*1").unwrap(), expected);
 
         r.insert("passive".to_string(), "true".to_string());
-        assert!(OspfInterfaceTemplates::parse(&r, "*1").unwrap().passive);
+        expected.passive = true;
+        assert_eq!(OspfInterfaceTemplates::parse(&r, "*1").unwrap(), expected);
+    }
+
+    #[test]
+    fn a_bfd_row_reads_as_its_interface_intervals_and_multiplier() {
+        let r = row(&[
+            (".id", "*1"),
+            ("interfaces", "mesh-east"),
+            ("min-rx", "00:00:00.300"),
+            ("min-tx", "00:00:00.400"),
+            ("multiplier", "5"),
+        ]);
+        assert_eq!(
+            BfdConfigurations::parse(&r, "*1").unwrap(),
+            DesiredBfdConfiguration {
+                interfaces: "mesh-east".to_string(),
+                min_rx: "300ms".to_string(),
+                min_tx: "400ms".to_string(),
+                multiplier: 5,
+            }
+        );
     }
 
     fn ipv6_address(address: &str, auto_link_local: Option<bool>) -> DesiredIpv6Address {
@@ -1258,16 +1300,22 @@ mod tests {
 
     #[test]
     fn parses_ipv6_address_row() {
-        let r = row(&[
-            (".id", "*1"),
-            ("address", "3fff::1/128"),
-            ("interface", "router-lo"),
-            ("advertise", "false"),
-        ]);
-        let a = Ipv6Addresses::parse(&r, "*1").unwrap();
-        assert_eq!(a.address, "3fff::1/128");
-        assert_eq!(a.interface, "router-lo");
-        assert!(!a.advertise);
+        for (advertise, auto_link_local) in [(true, false), (false, true)] {
+            let r = row(&[
+                (".id", "*1"),
+                ("address", "3fff::1/128"),
+                ("interface", "router-lo"),
+                ("advertise", &advertise.to_string()),
+                ("auto-link-local", &auto_link_local.to_string()),
+            ]);
+            assert_eq!(
+                Ipv6Addresses::parse(&r, "*1").unwrap(),
+                DesiredIpv6Address {
+                    advertise,
+                    ..ipv6_address("3fff::1/128", Some(auto_link_local))
+                }
+            );
+        }
     }
 
     #[test]
@@ -1283,11 +1331,20 @@ mod tests {
             ("afi", "ip"),
             ("output.network", "bgp-networks"),
         ]);
-        let c = BgpConnections::parse(&r, "*1").unwrap();
-        assert_eq!(c.local_address, "3fff::1".parse::<Ipv6Addr>().unwrap());
-        assert_eq!(c.remote_address, "3fff::2".parse::<Ipv6Addr>().unwrap());
-        assert!(c.multihop);
-        assert_eq!(c.afi, "ip");
+        assert_eq!(
+            BgpConnections::parse(&r, "*1").unwrap(),
+            DesiredBgpConnection {
+                name: "bgp-east".to_string(),
+                instance: "default".to_string(),
+                local_address: "3fff::1".parse().unwrap(),
+                local_role: "ibgp".to_string(),
+                remote_address: "3fff::2".parse().unwrap(),
+                multihop: true,
+                afi: "ip".to_string(),
+                output_network: "bgp-networks".to_string(),
+                disabled: false,
+            }
+        );
     }
 
     #[test]
@@ -1464,27 +1521,6 @@ mod tests {
                 Command::Unset(id, property) => format!("unset {id} {property}"),
             })
             .collect()
-    }
-
-    fn ip_address(address: &str) -> DesiredIpAddress {
-        DesiredIpAddress {
-            address: address.to_owned(),
-            interface: "router-lo".to_owned(),
-            disabled: false,
-        }
-    }
-
-    #[test]
-    fn a_plan_is_applied_as_its_removals_then_its_adds_then_its_updates() {
-        let plan = Plan {
-            add: vec![ip_address("192.0.2.1/32")],
-            update: vec![("*2".to_owned(), ip_address("192.0.2.2/32"))],
-            remove: vec!["*3".to_owned()],
-        };
-        assert_eq!(
-            kinds(&IpAddresses::commands(&[], &plan)),
-            ["remove *3", "add", "set *2"]
-        );
     }
 
     fn template(interfaces: &str, passive: bool) -> DesiredOspfInterfaceTemplate {

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and follows [Semantic Versioning](https://semver.org/).
 
+## [2.1.1] - 2026-12-23
+
+### Changed 🔧
+
+- Take the peer entry of sliplib v0.44.0 (#147)
+- Mask an error's secrets with sliplib v0.45.0 (#149)
+
+### Documentation 📚
+
+- Add an install section to the readme (#146)
+
+### Tests ✅
+
+- Keep one test per break and pin what none caught (#148)
+
 ## [2.1.0] - 2026-12-22
 
 ### Added ✨

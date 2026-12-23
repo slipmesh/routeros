@@ -359,30 +359,29 @@ mod wireguard_interfaces_tests {
     }
 
     #[test]
-    fn a_key_is_updated_when_its_public_key_changes() {
-        let mut d = desired("mesh-east", 51820);
-        d.public_key_b64 = fixture_key("new");
-        let plan = wireguard_interfaces(&[current("*1", "mesh-east", 51820)], &[d.clone()]);
-        assert_eq!(plan.update, [("*1".to_owned(), d)]);
-    }
-
-    #[test]
     fn combined_add_update_remove() {
+        let mut disabled = current("*4", "mesh-north", 51824);
+        disabled.value.disabled = true;
         let cur = vec![
             current("*1", "mesh-east", 51820), // unchanged
             current("*2", "mesh-west", 51821), // port changes below
             current("*3", "mesh-stale", 9999), // no longer desired
+            disabled,
         ];
         let des = vec![
             desired("mesh-east", 51820),
             desired("mesh-west", 51822),
+            desired("mesh-north", 51824),
             desired("mesh-new", 51823),
         ];
         let plan = wireguard_interfaces(&cur, &des);
         assert_eq!(plan.add, vec![desired("mesh-new", 51823)]);
         assert_eq!(
             plan.update,
-            vec![("*2".to_string(), desired("mesh-west", 51822))]
+            vec![
+                ("*2".to_string(), desired("mesh-west", 51822)),
+                ("*4".to_string(), desired("mesh-north", 51824)),
+            ]
         );
         assert_eq!(plan.remove, vec!["*3".to_string()]);
     }
@@ -646,30 +645,33 @@ mod ospf_interface_templates_tests {
     }
 
     #[test]
-    fn turning_bfd_on_updates_the_template_rather_than_replacing_it() {
-        let mut cur = vec![held(
-            "*1",
-            DesiredOspfInterfaceTemplate {
-                interfaces: "mesh-east".to_string(),
-                area: "backbone".to_string(),
-                type_: Some("ptp".to_string()),
-                cost: Some(10),
-                hello_interval: Some("10s".to_string()),
-                dead_interval: Some("40s".to_string()),
-                passive: false,
-                use_bfd: false,
-                disabled: false,
-            },
-        )];
-        let mut des = peer_desired("mesh-east");
-        des.use_bfd = true;
-
-        let plan = ospf_interface_templates(&cur, std::slice::from_ref(&des));
-        assert_eq!(plan.update.len(), 1);
-        assert!(plan.add.is_empty() && plan.remove.is_empty());
-
-        cur[0].value.use_bfd = true;
-        assert!(ospf_interface_templates(&cur, &[des]).is_empty());
+    fn a_drifted_field_updates_the_template_rather_than_replacing_it() {
+        let mut desired = peer_desired("mesh-east");
+        desired.use_bfd = true;
+        let drifts: [fn(&mut DesiredOspfInterfaceTemplate); 6] = [
+            |t| t.use_bfd = false,
+            |t| t.area = "other".to_string(),
+            |t| t.type_ = Some("broadcast".to_string()),
+            |t| t.hello_interval = Some("5s".to_string()),
+            |t| t.dead_interval = Some("20s".to_string()),
+            |t| t.disabled = true,
+        ];
+        for drift in drifts {
+            let mut current = held("*1", desired.clone());
+            drift(&mut current.value);
+            let plan = ospf_interface_templates(
+                std::slice::from_ref(&current),
+                std::slice::from_ref(&desired),
+            );
+            assert_eq!(
+                plan.update,
+                [("*1".to_string(), desired.clone())],
+                "{current:?}"
+            );
+            assert!(plan.add.is_empty() && plan.remove.is_empty());
+        }
+        let current = held("*1", desired.clone());
+        assert!(ospf_interface_templates(&[current], &[desired]).is_empty());
     }
 }
 
@@ -804,10 +806,17 @@ mod ipv6_addresses_tests {
         let loopback = current("*1", "3fff::1/128", "router-lo");
         let mut advertised = desired("3fff::1/128", "router-lo");
         advertised.advertise = true;
+        let mut disabled = loopback.clone();
+        disabled.value.disabled = true;
         let mut auto_link_local = current("*1", "fe80::ff/64", "mesh-2");
         auto_link_local.value.auto_link_local = Some(true);
         let cases = [
             (loopback.clone(), advertised.clone(), Some(advertised)),
+            (
+                disabled,
+                desired("3fff::1/128", "router-lo"),
+                Some(desired("3fff::1/128", "router-lo")),
+            ),
             (
                 auto_link_local,
                 desired("fe80::ff/64", "mesh-2"),

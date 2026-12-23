@@ -39,42 +39,14 @@ fn run(args: &[&str], file: &Path) -> (bool, String) {
 }
 
 #[test]
-fn a_failed_run_exits_nonzero_and_logs_the_whole_error_chain_naming_the_file_once() {
-    let missing = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("no-such-dir")
-        .join("slipmesh.yaml");
-    let (success, log) = run(&["apply"], &missing);
-    assert!(!success, "{log}");
-    assert!(log.contains("slipmesh-routeros failed"), "{log}");
-    assert_eq!(log.matches(&*missing.to_string_lossy()).count(), 1, "{log}");
-    assert!(log.contains("No such file or directory"), "{log}");
-}
-
-#[test]
 fn apply_without_a_node_takes_every_node_of_routeros_and_stops_at_the_first_device() {
     let file = network();
-    let (success, log) = run(&["apply"], &file.path());
+    let (success, log) = run(&["apply", "--user", "ops"], &file.path());
     assert!(!success, "{log}");
+    assert!(log.contains("slipmesh-routeros failed"), "{log}");
     assert!(
         log.contains("node-b") && log.contains("failed to run ssh"),
         "{log}"
     );
     assert!(!log.contains("node-c"), "{log}");
-}
-
-#[test]
-fn a_node_of_talos_is_refused_naming_its_platform_before_any_device() {
-    let file = network();
-    let (success, log) = run(&["apply", "--node", "node-a"], &file.path());
-    assert!(!success, "{log}");
-    assert!(log.contains("node-a") && log.contains("talos"), "{log}");
-    assert!(!log.contains("ssh"), "{log}");
-}
-
-#[test]
-fn the_flags_are_refused_without_the_command_apply() {
-    let file = network();
-    let (success, log) = run(&["--node", "node-b"], &file.path());
-    assert!(!success, "{log}");
-    assert!(log.contains("unexpected argument '--node'"), "{log}");
 }

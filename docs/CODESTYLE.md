@@ -67,8 +67,7 @@
   `tests/cli.rs` runs the binary as a caller does, on `sliplib_tool::test_support::TwoNodes`.
 - A test pins behaviour of this repository's code, not another crate's or anything that holds by
   construction. A unit test pins what an error names, not its wording; `tests/cli.rs` pins the log
-  lines a caller sees, wording included, since that output is the binary's interface - and with
-  them the operating system's text for a missing file.
+  lines a caller sees, wording included, since that output is the binary's interface.
 - WireGuard keys in fixtures come from `sliplib_secrets::wireguard::fixture_key`, addresses and
   names from the documentation ranges; nothing is taken from a live config.
 - Before a pull request, run `cargo mutants` on the changed code; what it may skip is listed with

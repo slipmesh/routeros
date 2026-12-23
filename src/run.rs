@@ -7,12 +7,7 @@ use crate::mikrotik::Batch;
 use anyhow::Context;
 use sliplib_mesh::render::node_configs;
 use sliplib_secrets::mask::Masker;
-use sliplib_tool::{Planned, Run, Tool};
-
-/// The device may print back a value it was sent.
-fn masked(masker: &Masker, error: anyhow::Error) -> anyhow::Error {
-    anyhow::anyhow!(masker.mask(&format!("{error:#}")))
-}
+use sliplib_tool::{Planned, Run, Tool, masked};
 
 pub struct RouterOs;
 
@@ -56,24 +51,5 @@ impl Tool for RouterOs {
     fn write(&self, run: &Run<'_>, (): &(), node: &str, write: Write) -> anyhow::Result<()> {
         converge::write(&run.targets.ssh(node), &write.batches)
             .map_err(|error| masked(&write.masker, error))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sliplib_secrets::wireguard::fixture_key;
-
-    #[test]
-    fn a_secret_the_device_prints_back_is_masked_out_of_the_error() {
-        let key = fixture_key("own");
-        let error = anyhow::anyhow!("failure: refused private-key=\"{key}\"")
-            .context("interface wireguard");
-        let masked = format!("{:#}", masked(&Masker::new([key.as_str()]), error));
-        assert!(!masked.contains(&key), "{masked}");
-        assert!(
-            masked.contains("interface wireguard: failure: refused"),
-            "{masked}"
-        );
     }
 }
